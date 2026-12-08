@@ -12,12 +12,12 @@ import { Field, Input, Select, Textarea } from '../../ui/field'
 import { Badge, Card } from '../../ui/misc'
 import { TabBar } from '../../ui/tabs'
 import { toast, toastError } from '../../ui/toast'
-import { useFiles } from '../files/files-panel'
+import { FilesPanel, useFiles } from '../files/files-panel'
 import { Html } from '../notes/preview'
 import { useSubmissions, type Task } from './model'
 import { SubmissionCard } from './task-page'
 
-type Section = 'basic' | 'grading' | 'rules' | 'publish'
+type Section = 'basic' | 'files' | 'grading' | 'rules' | 'publish'
 const GRADING = ['graderFileId', 'dataFileId', 'image', 'requirements', 'timeoutSec', 'memoryMb'] as const
 
 const toLocal = (ms: number | null) => {
@@ -79,6 +79,7 @@ export function TaskSettings({ task }: { task: Task }) {
         onChange={setSection}
         tabs={[
           { value: 'basic', label: t('tasks.settings.basic') },
+          { value: 'files', label: t('tasks.settings.files') },
           { value: 'grading', label: t('tasks.settings.grading'), badge: !task.graderFileId ? <span className="size-1.5 rounded-full bg-warning" /> : undefined },
           { value: 'rules', label: t('tasks.settings.rules') },
           { value: 'publish', label: t('tasks.settings.publish'), badge: task.trialPassedAt ? <CheckCircle2 className="!size-3.5 text-success" /> : undefined },
@@ -122,6 +123,12 @@ export function TaskSettings({ task }: { task: Task }) {
               </div>
             </div>
           </div>
+        </Card>
+      )}
+      {section === 'files' && (
+        <Card>
+          <p className="px-4 pt-4 text-sm text-fg-3">{t('tasks.attachmentsHint')}</p>
+          <FilesPanel parentType="task_file" parentId={task.id} sortable zipName={task.title} />
         </Card>
       )}
       {section === 'grading' && (
@@ -175,7 +182,7 @@ export function TaskSettings({ task }: { task: Task }) {
       )}
       {section === 'publish' && <PublishPanel task={task} busy={busy} dirty={dirty} onPublish={(status) => save({ status })} />}
 
-      {section !== 'publish' && (
+      {section !== 'publish' && section !== 'files' && (
         <div className="sticky bottom-20 flex justify-end gap-2 md:bottom-4">
           {gradingDirty && task.status === 'published' && (
             <Button

@@ -3,13 +3,14 @@ import { z } from 'zod'
 import type { AppEnv, C, Ctx } from '../context'
 import { requireScope } from '../context'
 import { ISSUE_PRIORITIES, ISSUE_STATUSES, users } from '../db/schema'
-import { AppError } from '../lib/errors'
+import { AppError, notFound } from '../lib/errors'
 import { errorFields, log } from '../lib/log'
 import { authenticateKey } from '../services/api-keys'
 import { addIssueComment, batchUpdate, createIssue, duplicateIssue, getIssue, idempotent, issueDetail, listIssues, updateIssue } from '../services/issues'
 import { createNote, getNote, listNotes, noteMarkdown } from '../services/notes'
 import { access, addMembers, createProject, listProjects, projectDto, setProjectState } from '../services/projects'
 import { directory } from '../services/users'
+import { getFile, listFiles, readFileText } from '../services/files'
 import { listSubmissions, listTasks } from '../services/tasks'
 import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
 
@@ -156,6 +157,14 @@ const TOOLS: Tool[] = [
   tool('task_my_submissions', 'Your submissions for a task, with status, score and failure reason.', z.object({ taskId: z.string() }), async (ctx, a) =>
     (await listSubmissions(ctx, a.taskId, { all: false, trial: false })).items.map(({ log: _l, ...s }) => s),
   ),
+  tool('task_attachments', 'Files the task provides to students (sample code, data, PDFs), in display order, with download links.', z.object({ taskId: z.string() }), async (ctx, a) =>
+    (await listFiles(ctx, 'task_file', a.taskId)).map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: f.size, url: f.driveUrl ?? `${ctx.origin}/files/${f.id}?download=1` })),
+  ),
+  tool('task_attachment_read', 'Read a text attachment of a task (code, CSV, notebook): the first 2 MB.', z.object({ taskId: z.string(), fileId: z.string() }), async (ctx, a) => {
+    const f = await getFile(ctx, a.fileId)
+    if (f.parentType !== 'task_file' || f.parentId !== a.taskId || f.kind === 'drive') throw notFound()
+    return { name: f.name, text: await readFileText(ctx, f) }
+  }),
 ]
 
 const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_duplicate', 'note_create'])

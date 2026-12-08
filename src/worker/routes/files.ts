@@ -3,11 +3,11 @@ import { z } from 'zod'
 import type { AppEnv } from '../context'
 import { body, ctxOf, parse } from '../context'
 import { badRequest } from '../lib/errors'
-import { deleteFile, getFile, linkDriveFile, listFiles, readFileText, serveFile, uploadFile } from '../services/files'
+import { deleteFile, getFile, linkDriveFile, listFiles, readFileText, reorderFiles, serveFile, uploadFile } from '../services/files'
 
 export const fileRoutes = new Hono<AppEnv>()
 
-const parentType = z.enum(['note', 'issue', 'task', 'task_asset', 'avatar'])
+const parentType = z.enum(['note', 'issue', 'task', 'task_asset', 'task_file', 'avatar'])
 
 fileRoutes.get('/files', async (c) => {
   const q = parse(z.object({ parentType, parentId: z.string() }), c.req.query())
@@ -29,6 +29,12 @@ fileRoutes.put('/files', async (c) => {
     throw err
   })
   return c.json({ file }, 201)
+})
+
+fileRoutes.put('/files/order', async (c) => {
+  const input = await body(c, z.object({ parentType, parentId: z.string(), ids: z.array(z.string()).max(500) }))
+  await reorderFiles(ctxOf(c), input.parentType, input.parentId, input.ids)
+  return c.json({ ok: true })
 })
 
 fileRoutes.post('/files/drive', async (c) => {

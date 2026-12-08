@@ -1,6 +1,6 @@
 import { api } from '../../lib/api'
 import { renderMarkdown } from '../../lib/markdown'
-import { makeZip } from '../../lib/zip'
+import { download, fetchBytes, makeZip, uniqueName } from '../../lib/zip'
 import exportCss from './export.css?raw'
 
 type FileRow = { id: string; name: string; mime: string; kind: 'image' | 'file' | 'drive'; driveUrl: string | null }
@@ -25,22 +25,6 @@ async function gather(noteId: string, locale: string) {
   })
   const files = (await api<{ items: FileRow[] }>(`/api/files?parentType=note&parentId=${noteId}`)).items
   return { md, files }
-}
-
-async function fetchBytes(id: string) {
-  const r = await fetch(`/files/${id}?download=1`)
-  if (!r.ok) throw new Error(String(r.status))
-  return new Uint8Array(await r.arrayBuffer())
-}
-
-function uniqueName(name: string, used: Set<string>) {
-  const dot = name.lastIndexOf('.')
-  const base = dot > 0 ? name.slice(0, dot) : name
-  const ext = dot > 0 ? name.slice(dot) : ''
-  let n = name.replace(/[\\/:*?"<>|]/g, '_')
-  for (let i = 2; used.has(n); i++) n = `${base}-${i}${ext}`
-  used.add(n)
-  return n
 }
 
 /** ZIP: note.md with relative image/attachment links + images/ + attachments/. */
@@ -133,13 +117,3 @@ function toBase64(bytes: Uint8Array) {
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-
-function download(blob: Blob, name: string) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = name
-  document.body.append(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
-}

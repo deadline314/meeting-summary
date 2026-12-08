@@ -327,12 +327,13 @@ export async function recordResult(ctx: Pick<Ctx, 'db' | 'env' | 'waitUntil'>, s
   }
 }
 
-// Files attached to tasks: grader/data are admin-only; description assets follow task visibility.
+// Files attached to tasks: grader and hidden test data (`task`) are managers-only.
 parentChecks.task = async (ctx, id) => {
   requireAdmin(ctx)
   await getTask(ctx, id)
 }
-parentChecks.task_asset = async (ctx, id, mode) => {
+// Description images and downloadable attachments: anyone who sees the task reads, managers write.
+parentChecks.task_asset = parentChecks.task_file = async (ctx, id, mode) => {
   if (mode === 'write') requireAdmin(ctx)
   await getTask(ctx, id)
 }

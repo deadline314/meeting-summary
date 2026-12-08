@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, ExternalLink, Eye, FileCode2, FileText, Film, HardDrive, Image as ImageIcon, Link2, Paperclip, Trash2, Upload, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Download, ExternalLink, Eye, FileArchive, FileCode2, FileText, Film, HardDrive, Image as ImageIcon, Link2, Paperclip, Trash2, Upload, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState, type DragEvent } from 'react'
 import { api } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { useMe, isAdminRole } from '../../lib/session'
 import { compressImage, fileUrl, uploadFile, type Uploaded } from '../../lib/upload'
+import { download, fetchBytes, makeZip, uniqueName } from '../../lib/zip'
 import { Button, IconButton } from '../../ui/button'
 import { ContextMenu, CtxItem, CtxLabel, CtxSeparator, copyText, siteLink } from '../../ui/context-menu'
 import { cx } from '../../ui/cx'
@@ -36,8 +37,25 @@ export function iconFor(f: { mime: string; kind: string; name: string }) {
   return FileText
 }
 
-/** Attachment list with drag-and-drop upload, per-file progress, Drive links and in-page preview. */
-export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLinked }: { parentType: string; parentId: string; canUpload?: boolean; onDriveLinked?(files: DriveLinked[]): void }) {
+/**
+ * Attachment list with drag-and-drop upload, per-file progress, Drive links and in-page preview.
+ * `sortable` adds move up/down (order is kept by the server); `zipName` adds "download all" as one ZIP.
+ */
+export function FilesPanel({
+  parentType,
+  parentId,
+  canUpload = true,
+  sortable,
+  zipName,
+  onDriveLinked,
+}: {
+  parentType: string
+  parentId: string
+  canUpload?: boolean
+  sortable?: boolean
+  zipName?: string
+  onDriveLinked?(files: DriveLinked[]): void
+}) {
   const { t, fmt } = useI18n()
   const me = useMe()
   const qc = useQueryClient()
@@ -64,6 +82,12 @@ export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLink
         setPending((p) => p.filter((x) => x.key !== key))
       }
     }
+  }
+  const move = (i: number, by: -1 | 1) => {
+    const rows = [...(list.data ?? [])]
+    ;[rows[i], rows[i + by]] = [rows[i + by]!, rows[i]!]
+    qc.setQueryData(['files', parentType, parentId], rows)
+    api('/api/files/order', { method: 'PUT', body: { parentType, parentId, ids: rows.map((f) => f.id) } }).catch((err) => (toastError(err), refresh()))
   }
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
@@ -95,6 +119,7 @@ export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLink
           <AnimatePresence>{drive && <DriveForm parentType={parentType} parentId={parentId} onDone={(f) => (setDrive(false), refresh(), onDriveLinked?.([f]))} />}</AnimatePresence>
         </div>
       )}
+      {zipName && <ZipAllButton files={list.data ?? []} name={zipName} />}
       <ul className="flex flex-col gap-1.5">
         <AnimatePresence initial={false}>
           {pending.map((p) => (
@@ -110,7 +135,7 @@ export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLink
               </div>
             </motion.li>
           ))}
-          {list.data?.map((f) => {
+          {list.data?.map((f, i, all) => {
             const Icon = iconFor(f)
             const canDelete = f.ownerId === me.id || isAdminRole(me.role)
             const open = () => (f.kind === 'drive' ? window.open(f.driveUrl!, '_blank', 'noopener') : isPreviewable(f) ? setPreview(f) : (location.href = `${fileUrl(f.id)}?download=1`))
@@ -119,7 +144,7 @@ export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLink
             }
             return (
               <FileContextMenu key={f.id} f={f} onOpen={open} onDelete={canDelete ? remove : undefined}>
-              <motion.li key={f.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="group flex items-center gap-2.5 rounded-xl border border-line bg-surface p-2.5">
+              <motion.li key={f.id} layout={sortable ? 'position' : false} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="group flex items-center gap-2.5 rounded-xl border border-line bg-surface p-2.5">
                 {f.kind === 'image' ? (
                   <img src={fileUrl(f.id)} alt="" className="size-10 shrink-0 rounded-lg border border-line object-cover" loading="lazy" />
                 ) : (
@@ -135,6 +160,12 @@ export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLink
                   <IconButton label={t('files.preview')} icon={<ExternalLink />} size="sm" onClick={() => window.open(f.driveUrl!, '_blank', 'noopener')} />
                 ) : (
                   <IconButton label={t('files.download')} icon={<Download />} size="sm" onClick={() => (location.href = `${fileUrl(f.id)}?download=1`)} />
+                )}
+                {sortable && (
+                  <span className="flex">
+                    <IconButton label={t('files.moveUp')} icon={<ChevronUp />} size="sm" disabled={i === 0} onClick={() => move(i, -1)} />
+                    <IconButton label={t('files.moveDown')} icon={<ChevronDown />} size="sm" disabled={i === all.length - 1} onClick={() => move(i, 1)} />
+                  </span>
                 )}
                 {canDelete && (
                   <IconButton
@@ -154,6 +185,36 @@ export function FilesPanel({ parentType, parentId, canUpload = true, onDriveLink
       {!canUpload && !pending.length && list.data?.length === 0 && <EmptyState icon={<Paperclip />} title={t('files.empty')} />}
       {preview && <FilePreviewDialog file={preview} onClose={() => setPreview(null)} />}
     </div>
+  )
+}
+
+/** Fetches every stored file and saves them as one ZIP (Drive links are not files we hold). */
+function ZipAllButton({ files, name }: { files: FileRow[]; name: string }) {
+  const { t } = useI18n()
+  const [done, setDone] = useState<number | null>(null)
+  const stored = files.filter((f) => f.kind !== 'drive')
+  if (stored.length < 2) return null
+  const run = async () => {
+    setDone(0)
+    try {
+      // ponytail: buffers the files in memory (makeZip); fine for sample code and course data, stream if attachments reach hundreds of MB.
+      const used = new Set<string>()
+      const entries: { name: string; data: Uint8Array }[] = []
+      for (const f of stored) {
+        entries.push({ name: uniqueName(f.name, used), data: await fetchBytes(f.id) })
+        setDone(entries.length)
+      }
+      download(makeZip(entries), `${name}.zip`)
+    } catch (err) {
+      toastError(err)
+    } finally {
+      setDone(null)
+    }
+  }
+  return (
+    <Button size="sm" icon={<FileArchive className="size-3.5" />} className="self-end" loading={done !== null} onClick={run}>
+      {done === null ? t('files.downloadAll', { n: stored.length }) : t('files.zipping', { done, total: stored.length })}
+    </Button>
   )
 }
 

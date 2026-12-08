@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, BarChart3, CalendarClock, ChevronDown, Code2, Download, FileUp, ListChecks, Settings2, Table2, Trophy, Upload, Users, XCircle, CheckCircle2, FileText } from 'lucide-react'
+import { AlertTriangle, BarChart3, CalendarClock, ChevronDown, Code2, Download, FileUp, ListChecks, Settings2, Table2, Trophy, Upload, Users, XCircle, CheckCircle2, FileText, Paperclip } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { api } from '../../lib/api'
@@ -17,6 +17,7 @@ import { Segmented, TabBar } from '../../ui/tabs'
 import { toast, toastError } from '../../ui/toast'
 import { DataViewerDialog, findingsOf } from '../data/data-viewer'
 import { isTable } from '../data/parse'
+import { FilesPanel, useFiles } from '../files/files-panel'
 import { Html } from '../notes/preview'
 import { IssueStatusIcon } from '../projects/icons'
 import { pending, useResultMessage, useSubmissions, useTask, type Submission, type Task } from './model'
@@ -92,6 +93,7 @@ function Overview({ task }: { task: Task }) {
       <Card className="p-5 md:p-7">
         {task.description.trim() ? <Html html={renderMarkdown(task.description)} className="prose-md" /> : <EmptyState title={t('common.none')} />}
       </Card>
+      <TaskAttachments task={task} />
       {!!mentions.data?.length && (
         <Card className="p-4">
           <h2 className="mb-2 text-sm font-semibold">{t('tasks.mentionedIn')}</h2>
@@ -118,6 +120,25 @@ function Overview({ task }: { task: Task }) {
         </Card>
       )}
     </div>
+  )
+}
+
+/** Files students download. Hidden from them while empty; managers get a drop zone and a hint instead. */
+function TaskAttachments({ task }: { task: Task }) {
+  const { t } = useI18n()
+  const files = useFiles('task_file', task.id)
+  if (!files.data || (!files.data.length && !task.canManage)) return null
+  const empty = !files.data.length
+  return (
+    <Card>
+      <h2 className="flex items-center gap-2 px-4 pt-4 text-sm font-semibold">
+        <Paperclip className="size-4 text-fg-4" />
+        {t('tasks.attachments')}
+        {!empty && <span className="font-normal text-fg-4">{files.data.length}</span>}
+      </h2>
+      {empty && <p className="px-4 pt-1 text-sm text-fg-3">{t('tasks.attachmentsHint')}</p>}
+      <FilesPanel parentType="task_file" parentId={task.id} canUpload={empty} zipName={task.title} />
+    </Card>
   )
 }
 

@@ -1,9 +1,10 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Ctx } from '../context'
 import { isAdmin, requireScope } from '../context'
 import { files, settings } from '../db/schema'
 import { newId } from '../lib/crypto'
-import { AppError, notFound } from '../lib/errors'
+import { AppError, badRequest, notFound } from '../lib/errors'
+import { activity } from './activity'
 import { getNote } from './notes'
 
 export type FileRow = typeof files.$inferSelect
@@ -44,6 +45,11 @@ export async function assertParent(ctx: Ctx, parentType: ParentType, parentId: s
   await check(ctx, parentId, mode)
 }
 
+// Task attachments are downloaded by every student: no executables, and changes go to the activity log.
+const EXECUTABLE = /\.(exe|msi|dll|scr|com|bat|cmd|vbs|lnk|apk|dmg)$/i
+const fileActivity = (ctx: Ctx, f: Pick<FileRow, 'parentType' | 'parentId' | 'name'>, action: 'file_added' | 'file_removed') =>
+  f.parentType === 'task_file' ? [activity(ctx, { entityType: 'task', entityId: f.parentId, action, data: { name: f.name } })] : []
+
 const SAFE_INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|text\/plain|video\/(mp4|webm))$/
 
 export async function uploadFile(
@@ -52,6 +58,7 @@ export async function uploadFile(
 ) {
   requireScope(ctx, 'write')
   await assertParent(ctx, o.parentType, o.parentId, 'write')
+  if (o.parentType === 'task_file' && EXECUTABLE.test(o.name)) throw new AppError('unsupported_type', 415, 'Executable files are not allowed')
   const lim = await limits(ctx)
   if (o.size > lim.maxFileBytes) throw new AppError('payload_too_large', 413, 'File too large', { limit: `${Math.round(lim.maxFileBytes / MB)} MB` })
   const used = await usedBytes(ctx, ctx.user.id)
@@ -78,11 +85,12 @@ export async function uploadFile(
     driveUrl: null,
     driveOwner: null,
     status: 'ready',
+    position: null,
     createdAt: Date.now(),
     deletedAt: null,
   }
   try {
-    await ctx.db.insert(files).values(row)
+    await ctx.db.batch([ctx.db.insert(files).values(row), ...fileActivity(ctx, row, 'file_added')])
   } catch (err) {
     await ctx.env.FILES.delete(r2Key).catch(() => undefined)
     throw err
@@ -106,10 +114,11 @@ export async function linkDriveFile(ctx: Ctx, o: { parentType: ParentType; paren
     driveUrl: o.url,
     driveOwner: o.owner ?? null,
     status: 'ready',
+    position: null,
     createdAt: Date.now(),
     deletedAt: null,
   }
-  await ctx.db.insert(files).values(row)
+  await ctx.db.batch([ctx.db.insert(files).values(row), ...fileActivity(ctx, row, 'file_added')])
   return row
 }
 
@@ -119,7 +128,25 @@ export async function listFiles(ctx: Ctx, parentType: ParentType, parentId: stri
     .select()
     .from(files)
     .where(and(eq(files.parentType, parentType), eq(files.parentId, parentId), isNull(files.deletedAt)))
+    .orderBy(sql`${files.position} is null`, files.position, files.createdAt)
     .all()
+}
+
+/** Sets the manual order of a parent's files; `ids` must be exactly its current files. */
+export async function reorderFiles(ctx: Ctx, parentType: ParentType, parentId: string, ids: string[]) {
+  requireScope(ctx, 'write')
+  await assertParent(ctx, parentType, parentId, 'write')
+  const current = await ctx.db
+    .select({ id: files.id })
+    .from(files)
+    .where(and(eq(files.parentType, parentType), eq(files.parentId, parentId), isNull(files.deletedAt)))
+    .all()
+  const known = new Set(current.map((f) => f.id))
+  if (new Set(ids).size !== ids.length || ids.length !== known.size || !ids.every((id) => known.has(id))) throw badRequest('ids must list every file exactly once')
+  if (!ids.length) return
+  // One statement: position = index in `ids`.
+  const pos = sql.join(ids.map((id, i) => sql`when ${id} then ${i}`), sql` `)
+  await ctx.db.update(files).set({ position: sql`case ${files.id} ${pos} end` }).where(inArray(files.id, ids))
 }
 
 export async function getFile(ctx: Ctx, id: string) {
@@ -158,7 +185,7 @@ export async function deleteFile(ctx: Ctx, id: string) {
   requireScope(ctx, 'write')
   const f = await getFile(ctx, id)
   if (f.ownerId !== ctx.user.id && !isAdmin(ctx.user)) throw notFound()
-  await ctx.db.update(files).set({ deletedAt: Date.now() }).where(eq(files.id, id))
+  await ctx.db.batch([ctx.db.update(files).set({ deletedAt: Date.now() }).where(eq(files.id, id)), ...fileActivity(ctx, f, 'file_removed')])
   // Drive links only drop our pointer; the user's Drive file is never touched.
   if (f.kind !== 'drive') ctx.waitUntil(ctx.env.FILES.delete(f.r2Key).catch(() => undefined))
 }

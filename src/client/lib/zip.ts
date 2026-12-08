@@ -71,3 +71,30 @@ export function makeZip(entries: { name: string; data: Uint8Array }[], now = new
   end.setUint32(16, offset, true)
   return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type: 'application/zip' })
 }
+
+export async function fetchBytes(id: string) {
+  const r = await fetch(`/files/${id}?download=1`)
+  if (!r.ok) throw new Error(String(r.status))
+  return new Uint8Array(await r.arrayBuffer())
+}
+
+/** Entry name without characters Windows refuses, suffixed "-2", "-3"… when already taken. */
+export function uniqueName(name: string, used: Set<string>) {
+  const dot = name.lastIndexOf('.')
+  const base = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  let n = name.replace(/[\\/:*?"<>|]/g, '_')
+  for (let i = 2; used.has(n); i++) n = `${base}-${i}${ext}`
+  used.add(n)
+  return n
+}
+
+export function download(blob: Blob, name: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
+}
