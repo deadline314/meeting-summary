@@ -23,6 +23,7 @@ import { Html } from '../notes/preview'
 import { IssueStatusIcon } from '../projects/icons'
 import { pending, useResultMessage, useSubmissions, useTask, type Submission, type Task } from './model'
 import { SubmissionBadge } from './status'
+import { AudienceBadge } from './audience'
 import { TaskSettings } from './task-settings'
 import { duration } from './tasks-page'
 
@@ -66,6 +67,7 @@ export function TaskPage({ id, tab, onTab }: { id: string; tab?: TaskTab; onTab(
               <CalendarClock className="size-4" />
               {task.dueAt ? `${t('tasks.due', { time: fmt.dateTime(task.dueAt) })}${task.dueAt > now ? ` · ${t('tasks.dueIn', { time: duration(task.dueAt - now, fmt) })}` : ''}` : t('tasks.noDue')}
             </span>
+            <AudienceBadge task={task} />
           </div>
         </div>
       </div>

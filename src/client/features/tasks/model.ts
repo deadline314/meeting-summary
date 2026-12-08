@@ -10,6 +10,10 @@ export type Task = {
   opensAt: number | null
   dueAt: number | null
   projectId: string | null
+  /** `assigned`: only picked people and project members see it (MS-68). */
+  audience: 'all' | 'assigned'
+  /** Managers only, on a single task: who it is assigned to and everyone that adds up to. */
+  assignees?: { userIds: string[]; projects: { id: string; key: string; name: string }[]; memberIds: string[] } | null
   submitKind: 'file' | 'code'
   accept: string
   maxBytes: number

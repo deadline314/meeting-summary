@@ -6,7 +6,7 @@ import { badRequest } from '../lib/errors'
 import { authenticateRunner, claim, jobFile, submitResult } from '../services/grader'
 import { notesMentioning } from '../services/notes'
 import { issuesLinkedToTask } from '../services/issue-tasks'
-import { createTask, getTask, leaderboard, listSubmissions, listTasks, myBest, submissionLog, submit, taskDto, taskOverview, updateTask } from '../services/tasks'
+import { createTask, getTask, leaderboard, listSubmissions, listTasks, myBest, submissionLog, submit, taskDetail, taskOverview, updateTask } from '../services/tasks'
 import { refResolvers, slices } from './home'
 
 export const taskRoutes = new Hono<AppEnv>()
@@ -31,20 +31,36 @@ export const taskFields = {
   memoryMb: z.number().int().min(128).max(16384).optional().describe('Grading memory limit in MB'),
   graderFileId: z.string().nullable().optional().describe('Id of an uploaded grader script (upload on the website)'),
   dataFileId: z.string().nullable().optional().describe('Id of an uploaded hidden test-data file'),
+  audience: z
+    .object({
+      mode: z.enum(['all', 'assigned']).describe('all = every student; assigned = only the users and project members listed'),
+      userIds: z.array(z.string()).max(500).default([]).describe('User ids (from users_list)'),
+      projectIds: z.array(z.string()).max(50).default([]).describe('Project ids (from projects_list): every member is assigned'),
+    })
+    .optional()
+    .describe('Who can see and submit the task; omitted keeps the current setting (new tasks: everyone)'),
 }
 
-taskRoutes.get('/tasks', async (c) => c.json({ items: await listTasks(ctxOf(c)) }))
+/** Paging and the active/ended split for task lists, shared with the MCP `tasks_list` tool. */
+export const taskListQuery = {
+  phase: z.enum(['active', 'ended']).optional().describe('active = no deadline or not yet due; ended = past due; omit for both'),
+  q: z.string().trim().max(100).optional().describe('Only tasks whose title contains this'),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+}
+
+taskRoutes.get('/tasks', async (c) => c.json(await listTasks(ctxOf(c), parse(z.object(taskListQuery), c.req.query()))))
 
 taskRoutes.post('/tasks', async (c) => {
   const ctx = ctxOf(c)
-  return c.json({ task: taskDto(ctx, await createTask(ctx, await body(c, z.object(taskFields)))) }, 201)
+  return c.json({ task: await taskDetail(ctx, await createTask(ctx, await body(c, z.object(taskFields)))) }, 201)
 })
 
 taskRoutes.get('/tasks/:id', async (c) => {
   const ctx = ctxOf(c)
   const task = await getTask(ctx, c.req.param('id'))
   const [mentionedIn, linkedIssues] = await Promise.all([notesMentioning(ctx, `#[task:${task.id}]`), issuesLinkedToTask(ctx, task.id)])
-  return c.json({ task: taskDto(ctx, task), mentionedIn, linkedIssues })
+  return c.json({ task: await taskDetail(ctx, task), mentionedIn, linkedIssues })
 })
 
 taskRoutes.patch('/tasks/:id', async (c) => {
@@ -54,7 +70,7 @@ taskRoutes.patch('/tasks/:id', async (c) => {
     c,
     z.object({ version: z.number().int(), status: z.enum(['draft', 'published', 'archived']).optional(), regradeAll: z.boolean().optional(), ...partial }),
   )
-  return c.json({ task: taskDto(ctx, await updateTask(ctx, c.req.param('id'), version as number, patch)) })
+  return c.json({ task: await taskDetail(ctx, await updateTask(ctx, c.req.param('id'), version as number, patch)) })
 })
 
 /** Raw-body submission (file) — or `?code=1` with the code as the body. */
@@ -149,16 +165,10 @@ graderRoutes.post('/jobs/:id/result', async (c) => {
 
 slices.push({
   async home(ctx) {
-    const now = Date.now()
-    const all = await listTasks(ctx)
-    return { tasks: all.filter((t) => t.status === 'published' && (!t.dueAt || t.dueAt > now)).slice(0, 5) }
+    return { tasks: (await listTasks(ctx, { phase: 'active', publishedOnly: true, limit: 5 })).items }
   },
   async search(ctx, q) {
-    const needle = q.toLowerCase()
-    return (await listTasks(ctx))
-      .filter((t) => t.title.toLowerCase().includes(needle))
-      .slice(0, 6)
-      .map((t) => ({ type: 'task' as const, id: t.id, title: t.title, href: `/tasks/${t.id}` }))
+    return (await listTasks(ctx, { q, limit: 6 })).items.map((t) => ({ type: 'task' as const, id: t.id, title: t.title, href: `/tasks/${t.id}` }))
   },
 })
 

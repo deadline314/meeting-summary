@@ -12,8 +12,8 @@ import { access, addMembers, createProject, listProjects, projectDto, setProject
 import { directory } from '../services/users'
 import { getFile, listFiles, readFileText } from '../services/files'
 import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
-import { createTask, getTask, LOG_CHUNK, leaderboard, listSubmissions, listTasks, myBest, submissionLog, taskDto, taskOverview, updateTask, type Submission } from '../services/tasks'
-import { taskFields } from './tasks'
+import { createTask, getTask, LOG_CHUNK, leaderboard, listSubmissions, listTasks, myBest, submissionLog, taskDetail, taskOverview, updateTask, type Submission } from '../services/tasks'
+import { taskFields, taskListQuery } from './tasks'
 
 /*
  * Model Context Protocol over Streamable HTTP, stateless: every POST is one JSON-RPC
@@ -155,7 +155,10 @@ const TOOLS: Tool[] = [
   ),
   tool('issue_task_link', "Link a task to an issue so the issue shows the owner's submission progress.", z.object({ ref: z.string(), taskId: z.string() }), async (ctx, a) => linkTask(ctx, a.ref, a.taskId)),
   tool('issue_task_unlink', 'Remove a task link from an issue.', z.object({ ref: z.string(), taskId: z.string() }), async (ctx, a) => unlinkTask(ctx, a.ref, a.taskId)),
-  tool('tasks_list', 'List tasks you can see with your best result.', z.object({}), async (ctx) => (await listTasks(ctx)).map(({ description: _d, ...t }) => t)),
+  tool('tasks_list', 'List tasks you can see with your best result, soonest deadline first (ended: latest first). Paged: pass offset to read on.', z.object(taskListQuery), async (ctx, a) => {
+    const r = await listTasks(ctx, a)
+    return { total: r.total, items: r.items.map(({ description: _d, ...t }) => t) }
+  }),
   tool('task_my_submissions', 'Your submissions for a task, with status, score and failure reason.', z.object({ taskId: z.string() }), async (ctx, a) =>
     (await listSubmissions(ctx, a.taskId, { all: false, trial: false })).items.map(({ log: _l, ...s }) => s),
   ),
@@ -169,13 +172,13 @@ const TOOLS: Tool[] = [
   }),
   tool('task_get', 'Get one task: Markdown description, dates, submission rules, and your best result.', z.object({ taskId }), async (ctx, a) => {
     const t = await getTask(ctx, a.taskId)
-    return { ...taskDto(ctx, t), ...(await myBest(ctx, t)) }
+    return { ...(await taskDetail(ctx, t)), ...(await myBest(ctx, t)) }
   }),
   tool(
     'task_create',
     'Create a task as a draft (teachers only). Publish it with task_update after a passing trial run on the website.',
     z.object({ ...taskFields, operationId }),
-    async (ctx, { operationId: op, ...input }) => idempotent(ctx, op, async () => taskDto(ctx, await createTask(ctx, input))),
+    async (ctx, { operationId: op, ...input }) => idempotent(ctx, op, async () => taskDetail(ctx, await createTask(ctx, input))),
   ),
   tool(
     'task_update',
@@ -189,7 +192,7 @@ const TOOLS: Tool[] = [
       operationId,
     }),
     async (ctx, { taskId: id, version, operationId: op, ...patch }) =>
-      idempotent(ctx, op, async () => taskDto(ctx, await updateTask(ctx, id, version ?? (await getTask(ctx, id)).version, patch))),
+      idempotent(ctx, op, async () => taskDetail(ctx, await updateTask(ctx, id, version ?? (await getTask(ctx, id)).version, patch))),
   ),
   tool(
     'task_leaderboard',

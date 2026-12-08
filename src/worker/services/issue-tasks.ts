@@ -6,7 +6,7 @@ import { AppError } from '../lib/errors'
 import { activity } from './activity'
 import { getIssue } from './issues'
 import { need, requireActive, visibleProjectIds } from './projects'
-import { bestOf, getTask, ranking, seeable } from './tasks'
+import { bestOf, getTask, inAudience, ranking, seeable } from './tasks'
 
 /*
  * Issues ↔ tasks (MS-62). An issue tracks tasks; its page shows how the issue's owner — the first
@@ -56,7 +56,8 @@ export async function issueTaskProgress(ctx: Ctx, ref: string) {
       .select({ task: tasks })
       .from(issueTasks)
       .innerJoin(tasks, eq(tasks.id, issueTasks.taskId))
-      .where(eq(issueTasks.issueId, issue.id))
+      // Tasks assigned to others are left out as if they did not exist (MS-68).
+      .where(and(eq(issueTasks.issueId, issue.id), isAdmin(ctx.user) ? undefined : inAudience(ctx.user.id)))
       .orderBy(asc(issueTasks.createdAt))
       .all(),
     ctx.db.select({ userId: issueAssignees.userId }).from(issueAssignees).where(eq(issueAssignees.issueId, issue.id)).orderBy(asc(issueAssignees.position)).limit(1).get(),

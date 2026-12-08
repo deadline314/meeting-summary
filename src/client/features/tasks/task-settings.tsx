@@ -15,6 +15,7 @@ import { TabBar } from '../../ui/tabs'
 import { toast, toastError } from '../../ui/toast'
 import { FilesPanel, useFiles } from '../files/files-panel'
 import { Html } from '../notes/preview'
+import { AudienceField, audienceEmpty, audienceOf, sameAudience } from './audience'
 import { useSubmissions, type Task } from './model'
 import { SubmissionCard } from './task-page'
 
@@ -51,17 +52,20 @@ export function TaskSettings({ task }: { task: Task }) {
     graderFileId: task.graderFileId ?? null,
     dataFileId: task.dataFileId ?? null,
   }))
+  const [aud, setAud] = useState(() => audienceOf(task))
   const [busy, setBusy] = useState(false)
   const graded = useSubmissions(task.id, { all: true, trial: false })
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
-  const dirty = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== (task as unknown as typeof f)[k] && !(k === 'requirements' && f[k] === '' && !task.requirements))
+  const audDirty = !sameAudience(aud, audienceOf(task))
+  const dirty = audDirty || (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== (task as unknown as typeof f)[k] && !(k === 'requirements' && f[k] === '' && !task.requirements))
   const gradingDirty = GRADING.some((k) => f[k] !== (task[k] ?? (k === 'requirements' ? '' : null)))
 
   const save = async (extra: Record<string, unknown> = {}) => {
     setBusy(true)
     try {
-      const r = await api<{ task: Task }>(`/api/tasks/${task.id}`, { method: 'PATCH', body: { version: task.version, ...f, ...extra } })
+      const r = await api<{ task: Task }>(`/api/tasks/${task.id}`, { method: 'PATCH', body: { version: task.version, ...f, ...(audDirty && { audience: aud }), ...extra } })
       qc.setQueryData(['task', task.id], r.task)
+      setAud(audienceOf(r.task))
       qc.invalidateQueries({ queryKey: ['tasks'] })
       toast(extra.status === 'published' ? t('tasks.published') : t('tasks.saved'))
       return r.task
@@ -93,6 +97,7 @@ export function TaskSettings({ task }: { task: Task }) {
             <Field label={t('tasks.field.opensAt')}>{(id) => <Input id={id} type="datetime-local" value={toLocal(f.opensAt)} onChange={(e) => set('opensAt', fromLocal(e.target.value))} />}</Field>
             <Field label={t('tasks.field.dueAt')}>{(id) => <Input id={id} type="datetime-local" value={toLocal(f.dueAt)} onChange={(e) => set('dueAt', fromLocal(e.target.value))} />}</Field>
           </div>
+          <AudienceField value={aud} onChange={setAud} named={task.assignees} />
           <div className="grid gap-4 lg:grid-cols-2">
             <Field label={t('tasks.field.description')}>
               {(id) => (
@@ -201,7 +206,7 @@ export function TaskSettings({ task }: { task: Task }) {
               {t('tasks.regrade')}
             </Button>
           )}
-          <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => save()} className="shadow-card">
+          <Button variant="primary" loading={busy} disabled={!dirty || audienceEmpty(aud)} onClick={() => save()} className="shadow-card">
             {t('common.save')}
           </Button>
         </div>

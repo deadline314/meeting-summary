@@ -1,8 +1,8 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronDown, Download, ExternalLink, History, Search, Table2, Trophy, Upload, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useDeferredValue, useState } from 'react'
 import { api, queryClient } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { useDirectory, useMe } from '../../lib/session'
@@ -275,10 +275,15 @@ function LogViewer({ submissionId }: { submissionId: string }) {
 export function TaskPicker({ issueRef, onDone, autoFocus = true }: { issueRef: string; onDone(): void; autoFocus?: boolean }) {
   const { t } = useI18n()
   const [q, setQ] = useState('')
-  const tasks = useQuery({ queryKey: ['tasks'], queryFn: async () => (await api<{ items: Task[] }>('/api/tasks')).items })
+  const needle = useDeferredValue(q.trim())
+  // Searched on the server, one page: the list never loads every task.
+  const tasks = useQuery({
+    queryKey: ['tasks', 'pick', needle],
+    queryFn: async () => (await api<{ items: Task[] }>(`/api/tasks?limit=30${needle ? `&q=${encodeURIComponent(needle)}` : ''}`)).items,
+    placeholderData: keepPreviousData,
+  })
   const linked = new Set(useIssueTasks(issueRef).data?.items.map((c) => c.task.id))
-  const needle = q.trim().toLowerCase()
-  const items = (tasks.data ?? []).filter((x) => x.status !== 'archived' && (!needle || x.title.toLowerCase().includes(needle)))
+  const items = tasks.data ?? []
   return (
     <div className="flex w-full flex-col gap-1.5">
       <div className="relative">

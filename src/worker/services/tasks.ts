@@ -1,15 +1,16 @@
-import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { Ctx } from '../context'
 import { isAdmin, requireScope } from '../context'
-import { files, submissions, tasks, users, type ResultDetail } from '../db/schema'
+import { files, projects, submissions, taskAudience, tasks, users, type ResultDetail } from '../db/schema'
 import { newId } from '../lib/crypto'
-import { AppError, conflict, notFound } from '../lib/errors'
+import { AppError, badRequest, conflict, notFound } from '../lib/errors'
 import { activity } from './activity'
 import { parentChecks, uploadFile } from './files'
 import { SYSTEM_ACTOR, notify } from './notify'
 import { readSettings } from './site'
 import { visibleProjectIds } from './projects'
 import { dispatchGrading } from './grader'
+import { errorFields, log } from '../lib/log'
 
 export type Task = typeof tasks.$inferSelect
 export type Submission = typeof submissions.$inferSelect
@@ -32,13 +33,32 @@ export type TaskInput = {
   memoryMb?: number
   graderFileId?: string | null
   dataFileId?: string | null
+  audience?: Audience
+}
+
+/** `all`, or only these users and the members of these projects (MS-68). */
+export type Audience = { mode: 'all' | 'assigned'; userIds: string[]; projectIds: string[] }
+
+/**
+ * SQL condition on `tasks`: the task is for everyone, or `userId` is assigned to it directly or
+ * through a project they belong to. Managers bypass it (they see every task).
+ */
+export const inAudience = (userId: string) =>
+  sql`(${tasks.audience} = 'all' or exists (select 1 from task_audience a where a.task_id = ${tasks.id} and (
+    (a.kind = 'user' and a.target_id = ${userId})
+    or (a.kind = 'project' and a.target_id in (select m.project_id from project_members m where m.user_id = ${userId})))))`
+
+/** Whether `userId` is in the task's audience (managers count as always in). */
+async function assignedTo(ctx: Pick<Ctx, 'db'>, t: Pick<Task, 'id' | 'audience'>, user: Ctx['user']) {
+  if (t.audience === 'all' || isAdmin(user)) return true
+  return !!(await ctx.db.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.id, t.id), inAudience(user.id))).get())
 }
 
 async function canSee(ctx: Ctx, t: Task) {
-  return seeable(ctx, t, isAdmin(ctx.user) ? [] : await visibleProjectIds(ctx))
+  return seeable(ctx, t, isAdmin(ctx.user) ? [] : await visibleProjectIds(ctx)) && (await assignedTo(ctx, t, ctx.user))
 }
 
-/** Same rule as `canSee`, for many tasks at once with the caller's visible project ids. */
+/** Same rule as `canSee` minus the audience, for many tasks at once: pair it with `inAudience` in the query. */
 export function seeable(ctx: Pick<Ctx, 'user'>, t: Pick<Task, 'status' | 'projectId'>, visibleProjects: string[]) {
   if (isAdmin(ctx.user)) return true
   if (t.status !== 'published') return false
@@ -62,6 +82,54 @@ export function taskDto(ctx: Ctx, t: Task) {
   return pub
 }
 
+/** Everyone in an `assigned` task's audience: direct users plus project members, active only. */
+async function audienceMembers(ctx: Pick<Ctx, 'db'>, taskId: string) {
+  const rows = await ctx.db.all<{ id: string }>(sql`
+    select u.id from users u where u.status = 'active' and u.id in (
+      select a.target_id from task_audience a where a.task_id = ${taskId} and a.kind = 'user'
+      union select m.user_id from project_members m join task_audience a on a.kind = 'project' and a.target_id = m.project_id where a.task_id = ${taskId})`)
+  return rows.map((r) => r.id)
+}
+
+/**
+ * A task with who it is for. Managers get the picked users and projects and everyone they add up
+ * to; others only learn whether it is for everyone or assigned (to them, since they can see it).
+ */
+export async function taskDetail(ctx: Ctx, t: Task) {
+  const dto = taskDto(ctx, t)
+  if (!isAdmin(ctx.user) || t.audience === 'all') return { ...dto, assignees: null }
+  const [picked, memberIds] = await Promise.all([
+    ctx.db.select({ kind: taskAudience.kind, id: taskAudience.targetId }).from(taskAudience).where(eq(taskAudience.taskId, t.id)).all(),
+    audienceMembers(ctx, t.id),
+  ])
+  const projectIds = picked.filter((p) => p.kind === 'project').map((p) => p.id)
+  const named = projectIds.length ? await ctx.db.select({ id: projects.id, key: projects.key, name: projects.name }).from(projects).where(inArray(projects.id, projectIds)).all() : []
+  return { ...dto, assignees: { userIds: picked.filter((p) => p.kind === 'user').map((p) => p.id), projects: named, memberIds } }
+}
+
+/** Checks the picked users and projects exist; returns the rows that replace the task's audience. */
+async function audienceRows(ctx: Ctx, taskId: string, a: Audience) {
+  if (a.mode === 'all') return []
+  if (!a.userIds.length && !a.projectIds.length) throw new AppError('validation', 400, 'Pick at least one person or project', { field: 'audience' })
+  const userIds = [...new Set(a.userIds)]
+  const projectIds = [...new Set(a.projectIds)]
+  const [u, p] = await Promise.all([
+    userIds.length ? ctx.db.select({ id: users.id }).from(users).where(inArray(users.id, userIds)).all() : [],
+    projectIds.length ? visibleProjectIds(ctx) : Promise.resolve([] as string[]),
+  ])
+  if (u.length !== userIds.length) throw badRequest('Unknown user in audience')
+  if (projectIds.some((id) => !p.includes(id))) throw badRequest('Unknown project in audience')
+  return [...userIds.map((targetId) => ({ taskId, kind: 'user' as const, targetId })), ...projectIds.map((targetId) => ({ taskId, kind: 'project' as const, targetId }))]
+}
+
+function audienceSwap(ctx: Ctx, taskId: string, rows: (typeof taskAudience.$inferInsert)[], when: SQL) {
+  const values = sql.join(rows.map((r) => sql`(${r.taskId}, ${r.kind}, ${r.targetId})`), sql`, `)
+  return [
+    ctx.db.delete(taskAudience).where(and(eq(taskAudience.taskId, taskId), when)),
+    ...(rows.length ? [ctx.db.insert(taskAudience).select(sql`select * from (values ${values}) where ${when}`)] : []),
+  ]
+}
+
 function requireAdmin(ctx: Ctx) {
   if (!isAdmin(ctx.user)) throw notFound()
 }
@@ -71,14 +139,17 @@ export async function createTask(ctx: Ctx, input: TaskInput) {
   requireAdmin(ctx)
   const def = (await readSettings(ctx)).grading_defaults
   const now = Date.now()
+  const id = newId()
+  const picked = input.audience ? await audienceRows(ctx, id, input.audience) : []
   const t: Task = {
-    id: newId(),
+    id,
     title: input.title,
     description: input.description ?? '',
     status: 'draft',
     opensAt: input.opensAt ?? null,
     dueAt: input.dueAt ?? null,
     projectId: input.projectId ?? null,
+    audience: picked.length ? 'assigned' : 'all',
     submitKind: input.submitKind ?? 'file',
     accept: input.accept ?? '',
     maxBytes: input.maxBytes ?? def.maxBytes,
@@ -97,7 +168,11 @@ export async function createTask(ctx: Ctx, input: TaskInput) {
     updatedAt: now,
     version: 1,
   }
-  await ctx.db.batch([ctx.db.insert(tasks).values(t), activity(ctx, { entityType: 'task', entityId: t.id, action: 'created', data: { title: t.title } })])
+  await ctx.db.batch([
+    ctx.db.insert(tasks).values(t),
+    ...(picked.length ? [ctx.db.insert(taskAudience).values(picked)] : []),
+    activity(ctx, { entityType: 'task', entityId: t.id, action: 'created', data: { title: t.title, audience: t.audience } }),
+  ])
   return t
 }
 
@@ -107,25 +182,59 @@ export async function updateTask(ctx: Ctx, id: string, version: number, patch: P
   requireScope(ctx, 'write')
   requireAdmin(ctx)
   const t = await getTask(ctx, id)
-  const { regradeAll, ...fields } = patch
+  const { regradeAll, audience, ...fields } = patch
+  const picked = audience && (await audienceRows(ctx, id, audience))
+  const old = picked ? await ctx.db.select().from(taskAudience).where(eq(taskAudience.taskId, id)).all() : []
+  const key = (r: { kind: string; targetId: string }) => `${r.kind}:${r.targetId}`
+  const audienceChanged = !!picked && (picked.length !== old.length || picked.some((r) => !old.some((o) => key(o) === key(r))))
+  // Who already had the task (published and assigned), so only newcomers are notified.
+  const hadIt = t.status === 'published' && t.audience === 'assigned' ? await audienceMembers(ctx, id) : []
   const gradingChanged = GRADING_FIELDS.some((k) => k in fields && fields[k] !== t[k])
   if (fields.status === 'published' && t.status !== 'published' && (!t.trialPassedAt || gradingChanged)) {
     throw new AppError('trial_required', 422, 'Run a passing trial submission first')
   }
-  const next = { ...fields, ...(gradingChanged && { trialPassedAt: null }), updatedAt: Date.now(), version: t.version + 1 }
+  const next = {
+    ...fields,
+    ...(picked && { audience: picked.length ? ('assigned' as const) : ('all' as const) }),
+    ...(gradingChanged && { trialPassedAt: null }),
+    updatedAt: Date.now(),
+    version: t.version + 1,
+  }
   const res = await ctx.db.batch([
     ctx.db.update(tasks).set(next).where(and(eq(tasks.id, id), eq(tasks.version, version))),
+    // The audience is only replaced when the update above went through (a conflicting save leaves it).
+    ...(picked ? audienceSwap(ctx, id, picked, sql`exists (select 1 from tasks where id = ${id} and version = ${next.version} and updated_at = ${next.updatedAt})`) : []),
     activity(ctx, {
       entityType: 'task',
       entityId: id,
       action: fields.status === 'published' && t.status !== 'published' ? 'published' : 'updated',
       data: { title: fields.title ?? t.title },
     }),
+    ...(audienceChanged
+      ? [
+          activity(ctx, {
+            entityType: 'task',
+            entityId: id,
+            action: picked.length ? 'assigned' : 'assigned_all',
+            data: { title: fields.title ?? t.title, users: picked.filter((r) => r.kind === 'user').length, projects: picked.filter((r) => r.kind === 'project').length },
+          }),
+        ]
+      : []),
   ])
   if (res[0].meta.changes === 0) throw conflict()
   const updated = { ...t, ...next } as Task
+  if (updated.status === 'published' && updated.audience === 'assigned' && (audienceChanged || t.status !== 'published')) notifyAssigned(ctx, updated, hadIt)
   if (regradeAll) await regrade(ctx, updated)
   return updated
+}
+
+/** Tells people newly assigned to a published task about it. Never fails the save. */
+function notifyAssigned(ctx: Ctx, t: Task, except: string[]) {
+  ctx.waitUntil(
+    audienceMembers(ctx, t.id)
+      .then((ids) => notify(ctx, ids.filter((x) => !except.includes(x)), { type: 'task_assigned', entityType: 'task', entityId: t.id, data: { title: t.title } }))
+      .catch((err) => log('warn', 'task_assigned notify failed', { taskId: t.id, ...errorFields(err) })),
+  )
 }
 
 async function regrade(ctx: Ctx, t: Task) {
@@ -138,19 +247,34 @@ async function regrade(ctx: Ctx, t: Task) {
   for (const r of rows) ctx.waitUntil(dispatchGrading(ctx.env, r.id, ctx.origin))
 }
 
-export async function listTasks(ctx: Ctx) {
+export type TaskListQuery = {
+  /** `active`: no deadline or not yet due; `ended`: past due. Omitted: both, active order. */
+  phase?: 'active' | 'ended'
+  /** Title contains this (case-insensitive). */
+  q?: string
+  publishedOnly?: boolean
+  offset?: number
+  limit?: number
+}
+
+/** One page of the tasks the caller can see, soonest deadline first (latest first once ended), with their best result. */
+export async function listTasks(ctx: Ctx, o: TaskListQuery = {}) {
   const admin = isAdmin(ctx.user)
-  const visible = await visibleProjectIds(ctx)
-  const rows = await ctx.db
-    .select()
-    .from(tasks)
-    .where(
-      admin
-        ? sql`${tasks.status} != 'archived'`
-        : and(eq(tasks.status, 'published'), or(isNull(tasks.projectId), visible.length ? inArray(tasks.projectId, visible) : sql`0`)),
-    )
-    .orderBy(desc(tasks.createdAt))
-    .all()
+  const now = Date.now()
+  const limit = o.limit ?? 30
+  const visible = admin ? [] : await visibleProjectIds(ctx)
+  const where = and(
+    admin && !o.publishedOnly ? sql`${tasks.status} != 'archived'` : eq(tasks.status, 'published'),
+    admin ? undefined : or(isNull(tasks.projectId), visible.length ? inArray(tasks.projectId, visible) : sql`0`),
+    admin ? undefined : inAudience(ctx.user.id),
+    o.phase === 'active' ? or(isNull(tasks.dueAt), gt(tasks.dueAt, now)) : o.phase === 'ended' ? lte(tasks.dueAt, now) : undefined,
+    o.q ? sql`instr(lower(${tasks.title}), ${o.q.toLowerCase()}) > 0` : undefined,
+  )
+  const order = o.phase === 'ended' ? [desc(tasks.dueAt), desc(tasks.createdAt)] : [sql`${tasks.dueAt} is null`, asc(tasks.dueAt), desc(tasks.createdAt)]
+  const [rows, count] = await Promise.all([
+    ctx.db.select().from(tasks).where(where).orderBy(...order).limit(limit).offset(o.offset ?? 0).all(),
+    ctx.db.select({ n: sql<number>`count(*)` }).from(tasks).where(where).get(),
+  ])
   const mine = rows.length
     ? await ctx.db
         .select({ taskId: submissions.taskId, status: submissions.status, score: submissions.score, createdAt: submissions.createdAt })
@@ -158,7 +282,7 @@ export async function listTasks(ctx: Ctx) {
         .where(and(eq(submissions.userId, ctx.user.id), eq(submissions.isTrial, false), inArray(submissions.taskId, rows.map((r) => r.id))))
         .all()
     : []
-  return rows.map((t) => ({ ...taskDto(ctx, t), best: bestOf(t, mine.filter((m) => m.taskId === t.id)) }))
+  return { items: rows.map((t) => ({ ...taskDto(ctx, t), best: bestOf(t, mine.filter((m) => m.taskId === t.id)) })), total: count?.n ?? 0 }
 }
 
 type Scored = { status: string; score: number | null; createdAt: number }
@@ -286,8 +410,13 @@ export const LOG_CHUNK = 8000
  * log is read a piece at a time instead of whole. Only the submitter and admins may read it.
  */
 export async function submissionLog(ctx: Ctx, id: string, end?: number) {
-  const s = await ctx.db.select({ userId: submissions.userId, total: sql<number>`coalesce(length(${submissions.log}), 0)` }).from(submissions).where(eq(submissions.id, id)).get()
+  const s = await ctx.db
+    .select({ userId: submissions.userId, taskId: submissions.taskId, total: sql<number>`coalesce(length(${submissions.log}), 0)` })
+    .from(submissions)
+    .where(eq(submissions.id, id))
+    .get()
   if (!s || (s.userId !== ctx.user.id && !isAdmin(ctx.user))) throw notFound()
+  await getTask(ctx, s.taskId)
   const stop = Math.min(end ?? s.total, s.total)
   const start = Math.max(0, stop - LOG_CHUNK)
   const row = await ctx.db
@@ -303,7 +432,8 @@ export async function taskOverview(ctx: Ctx, taskId: string) {
   requireAdmin(ctx)
   const t = await getTask(ctx, taskId)
   const subs = await ctx.db.select().from(submissions).where(and(eq(submissions.taskId, taskId), eq(submissions.isTrial, false))).all()
-  const students = await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.role, 'student'), eq(users.status, 'active'))).all()
+  const assigned = t.audience === 'assigned' ? await audienceMembers(ctx, t.id) : null
+  const students = (await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.role, 'student'), eq(users.status, 'active'))).all()).filter((u) => !assigned || assigned.includes(u.id))
   const by = new Map<string, Submission[]>()
   for (const s of subs) by.set(s.userId, [...(by.get(s.userId) ?? []), s])
   const reasons = new Map<string, number>()
@@ -330,11 +460,12 @@ export async function recordResult(ctx: Pick<Ctx, 'db' | 'env' | 'waitUntil'>, s
       .where(eq(submissions.id, submissionId)),
     ...(s.isTrial && r.status === 'passed' ? [ctx.db.update(tasks).set({ trialPassedAt: now }).where(eq(tasks.id, s.taskId))] : []),
   ])
-  const t = await ctx.db.select({ title: tasks.title }).from(tasks).where(eq(tasks.id, s.taskId)).get()
+  const t = await ctx.db.select({ id: tasks.id, title: tasks.title, audience: tasks.audience }).from(tasks).where(eq(tasks.id, s.taskId)).get()
   const user = await ctx.db.select().from(users).where(eq(users.id, s.userId)).get()
   if (user) {
     const sys = { db: ctx.db, env: ctx.env, user: { ...user, id: SYSTEM_ACTOR }, source: 'system' as const, requestId: '', origin: '', waitUntil: ctx.waitUntil }
-    notify(sys, [s.userId], { type: 'submission_result', entityType: 'task', entityId: s.taskId, data: { submissionId, status: r.status, title: t?.title ?? '' } })
+    // Someone taken off the task since submitting no longer hears about it (MS-68).
+    if (t && (await assignedTo(ctx, t, user))) notify(sys, [s.userId], { type: 'submission_result', entityType: 'task', entityId: s.taskId, data: { submissionId, status: r.status, title: t?.title ?? '' } })
     await activity({ db: ctx.db, user, source: 'system' }, { entityType: 'submission', entityId: submissionId, action: r.status, data: { taskId: s.taskId, title: t?.title ?? '', score: r.score ?? '' } }).run()
   }
 }
@@ -353,5 +484,6 @@ parentChecks.submission = async (ctx, id, mode) => {
   const s = await ctx.db.select().from(submissions).where(eq(submissions.id, id)).get()
   if (!s) throw notFound()
   if (mode === 'write' ? s.userId !== ctx.user.id : s.userId !== ctx.user.id && !isAdmin(ctx.user)) throw notFound()
+  await getTask(ctx, s.taskId)
 }
 

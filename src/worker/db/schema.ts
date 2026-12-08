@@ -209,6 +209,8 @@ export const tasks = sqliteTable('tasks', {
   opensAt: ts('opens_at'),
   dueAt: ts('due_at'),
   projectId: text('project_id'),
+  /** `assigned`: only the people in `task_audience` (and managers) see and submit it (MS-68). */
+  audience: text('audience', { enum: ['all', 'assigned'] }).notNull().default('all'),
   submitKind: text('submit_kind', { enum: ['file', 'code'] }).notNull().default('file'),
   accept: text('accept').notNull().default(''),
   maxBytes: integer('max_bytes').notNull().default(10 * 1024 * 1024),
@@ -444,4 +446,15 @@ export const issueTasks = sqliteTable(
     createdAt: ts('created_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.issueId, t.taskId] }), index('issue_tasks_task').on(t.taskId)],
+)
+
+/** Who an `assigned` task is for: single users, or every member of a project (MS-68). */
+export const taskAudience = sqliteTable(
+  'task_audience',
+  {
+    taskId: text('task_id').notNull(),
+    kind: text('kind', { enum: ['user', 'project'] }).notNull(),
+    targetId: text('target_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.kind, t.targetId] })],
 )

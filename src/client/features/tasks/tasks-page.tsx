@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useTour } from '../../app/tour'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { CalendarClock, CheckSquare, ChevronRight, ExternalLink, Link2, Plus, Settings2, Trophy } from 'lucide-react'
+import { CalendarClock, CheckSquare, ChevronRight, CircleDot, ExternalLink, History, Link2, Plus, Settings2, Trophy, Users } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useActions } from '../../lib/actions'
 import { api } from '../../lib/api'
@@ -9,11 +10,28 @@ import { useNow } from '../../lib/hooks'
 import { useI18n } from '../../lib/i18n'
 import { isAdminRole, useMe } from '../../lib/session'
 import { Button } from '../../ui/button'
+import { cx } from '../../ui/cx'
 import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../../ui/misc'
 import { ContextMenu, CtxItem, CtxLabel, CtxSeparator, copyText, openInNewTab, siteLink } from '../../ui/context-menu'
 import { toastError } from '../../ui/toast'
 import type { Task } from './model'
 import { SubmissionBadge } from './status'
+
+const PAGE = 24
+type Phase = 'active' | 'ended'
+
+/** One phase of the task list, a page at a time (MS-68). */
+function useTaskPhase(phase: Phase) {
+  return useInfiniteQuery({
+    queryKey: ['tasks', phase],
+    queryFn: ({ pageParam }) => api<{ items: Task[]; total: number }>(`/api/tasks?phase=${phase}&offset=${pageParam}&limit=${PAGE}`),
+    initialPageParam: 0,
+    getNextPageParam: (last, all) => {
+      const n = all.reduce((a, p) => a + p.items.length, 0)
+      return n < last.total ? n : undefined
+    },
+  })
+}
 
 export function TasksPage() {
   useTour('tasks')
@@ -21,7 +39,9 @@ export function TasksPage() {
   const me = useMe()
   const admin = isAdminRole(me.role)
   const navigate = useNavigate()
-  const q = useQuery({ queryKey: ['tasks'], queryFn: async () => (await api<{ items: Task[] }>('/api/tasks')).items })
+  const active = useTaskPhase('active')
+  const ended = useTaskPhase('ended')
+  const [showEnded, setShowEnded] = useState(false)
   const create = async () => {
     try {
       const r = await api<{ task: Task }>('/api/tasks', { method: 'POST', body: { title: t('tasks.new') } })
@@ -32,51 +52,82 @@ export function TasksPage() {
   }
   useActions(admin ? [{ id: 'tasks-new', label: 'tasks.new', keys: 'c', icon: <Plus />, group: 'group.create', run: create }] : [])
   // A failed load is not an empty list (offline shows the offline screen).
-  if (q.isError && !q.data) throw q.error
+  for (const q of [active, ended]) if (q.isError && !q.data) throw q.error
+  const total = (q: typeof active) => q.data?.pages[0]?.total ?? 0
+  const newButton = admin && (
+    <Button variant="primary" icon={<Plus className="size-4" />} onClick={create}>
+      {t('tasks.new')}
+    </Button>
+  )
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-8">
-      <PageHeader
-        title={t('tasks.title')}
-        subtitle={t('tasks.subtitle')}
-        actions={
-          admin && (
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={create}>
-              {t('tasks.new')}
-            </Button>
-          )
-        }
-      />
-      {q.isPending ? (
+      <PageHeader title={t('tasks.title')} subtitle={t('tasks.subtitle')} actions={newButton} />
+      {active.isPending || ended.isPending ? (
         <div data-tour="tasks-list" className="grid gap-3 sm:grid-cols-2">
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-32" />
           ))}
         </div>
-      ) : !q.data?.length ? (
+      ) : !total(active) && !total(ended) ? (
         <Card>
-          <EmptyState
-            icon={<CheckSquare />}
-            title={t('tasks.empty')}
-            hint={admin ? t('tasks.emptyAdmin') : t('tasks.emptyHint')}
-            action={
-              admin && (
-                <Button variant="primary" icon={<Plus className="size-4" />} onClick={create}>
-                  {t('tasks.new')}
-                </Button>
-              )
-            }
-          />
+          <EmptyState icon={<CheckSquare />} title={t('tasks.empty')} hint={admin ? t('tasks.emptyAdmin') : t('tasks.emptyHint')} action={newButton} />
         </Card>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {q.data.map((task, i) => (
-            <motion.div key={task.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.04, 0.3) }}>
-              <TaskCard task={task} />
-            </motion.div>
-          ))}
+        <div className="flex flex-col gap-8">
+          <section data-testid="tasks-active" data-tour="tasks-list" aria-labelledby="tasks-active-h">
+            <h2 id="tasks-active-h" className="mb-3 flex items-center gap-2 text-sm font-semibold text-fg-2">
+              <CircleDot className="size-4 text-success" />
+              {t('tasks.section.active')}
+              <span className="font-normal text-fg-4">{total(active)}</span>
+            </h2>
+            <TaskGrid
+              q={active}
+              empty={<EmptyState icon={<CircleDot />} title={t('tasks.section.activeEmpty')} hint={admin ? t('tasks.section.activeEmptyAdmin') : t('tasks.section.activeEmptyHint')} action={newButton} />}
+            />
+          </section>
+          <section data-testid="tasks-ended">
+            <button
+              type="button"
+              aria-expanded={showEnded}
+              onClick={() => setShowEnded((x) => !x)}
+              className="mb-3 flex min-h-11 items-center gap-2 rounded-lg pr-2 text-sm font-semibold text-fg-2 hover:text-fg md:min-h-8"
+            >
+              <ChevronRight className={cx('size-4 text-fg-4 transition-transform duration-200 motion-reduce:transition-none', showEnded && 'rotate-90')} />
+              <History className="size-4 text-fg-4" />
+              {t('tasks.section.ended')}
+              <span className="font-normal text-fg-4">{total(ended)}</span>
+            </button>
+            {showEnded && (
+              <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
+                <TaskGrid q={ended} empty={<EmptyState icon={<History />} title={t('tasks.section.endedEmpty')} hint={t('tasks.section.endedEmptyHint')} />} />
+              </motion.div>
+            )}
+          </section>
         </div>
       )}
     </div>
+  )
+}
+
+function TaskGrid({ q, empty }: { q: ReturnType<typeof useTaskPhase>; empty: React.ReactNode }) {
+  const { t } = useI18n()
+  const items = q.data?.pages.flatMap((p) => p.items) ?? []
+  if (!items.length) return <Card>{empty}</Card>
+  return (
+    <>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {items.map((task, i) => (
+          <motion.div key={task.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min((i % PAGE) * 0.04, 0.2), duration: 0.2 }}>
+            <TaskCard task={task} />
+          </motion.div>
+        ))}
+      </div>
+      {q.hasNextPage && (
+        <Button className="mt-3 w-full sm:w-auto" loading={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
+          {t('tasks.loadMore')}
+        </Button>
+      )}
+    </>
   )
 }
 
@@ -138,7 +189,7 @@ function TaskCard({ task }: { task: Task }) {
         {task.status !== 'published' ? (
           <Badge tone="neutral">{t(`tasks.status.${task.status}`)}</Badge>
         ) : notOpen ? (
-          <Badge tone="info">{t('tasks.notOpen')}</Badge>
+          <Badge tone="info">{t('tasks.upcoming')}</Badge>
         ) : closed ? (
           <Badge>{t('tasks.closed')}</Badge>
         ) : (
@@ -147,11 +198,19 @@ function TaskCard({ task }: { task: Task }) {
       </div>
       <p className="line-clamp-2 text-sm text-fg-3">{task.description.replace(/[#*`>[\]()!-]/g, '').slice(0, 160)}</p>
       <div className="mt-auto flex items-center justify-between gap-2 text-xs text-fg-4">
-        <span className="flex items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-1.5">
           <CalendarClock className="size-3.5" />
           {task.dueAt ? (left && left < 3 * 86400_000 ? <span className="font-medium text-warning">{t('tasks.dueIn', { time: duration(left, fmt) })}</span> : t('tasks.due', { time: fmt.dateTime(task.dueAt) })) : t('tasks.noDue')}
         </span>
-        <SubmissionBadge status={task.best?.status ?? null} score={task.best?.score} />
+        <span className="flex items-center gap-1.5">
+          {task.audience === 'assigned' && (
+            <Badge tone="info" data-testid="card-assigned">
+              <Users className="size-3" />
+              {task.canManage ? t('tasks.audience.assigned') : t('tasks.audience.you')}
+            </Badge>
+          )}
+          <SubmissionBadge status={task.best?.status ?? null} score={task.best?.score} />
+        </span>
       </div>
     </Link>
     </TaskContextMenu>
