@@ -66,3 +66,29 @@
 ![任務說明中的流程圖與時序圖（手機・深色）](images/MS-65-diagram-mobile-dark.png)
 
 ---
+
+# Commit-2
+
+## 內文
+
+使用者回報：說明裡的流程圖只寫了 ``` 沒寫 mermaid，結果顯示成一般程式碼。
+現在沒標語言、但第一行是 Mermaid 圖表類型（flowchart、graph、sequenceDiagram、classDiagram、gantt、pie 等）的程式碼區塊也會直接畫成圖；其他沒標語言的程式碼照常顯示並上色。
+
+### 測試結果
+
+| 項目 | 結果 |
+|---|---|
+| E2E Mermaid（含沒標語言的區塊、一般程式碼不受影響，四種組合） | 通過 4 / 4 |
+| 型別檢查 | 0 錯誤 |
+| Lint | 通過 |
+
+### 截圖
+
+**沒標語言的流程圖**
+
+![沒標語言的流程圖（電腦・淺色）](images/MS-65-untagged-desktop-light.png)
+![沒標語言的流程圖（電腦・深色）](images/MS-65-untagged-desktop-dark.png)
+![沒標語言的流程圖（手機・淺色）](images/MS-65-untagged-mobile-light.png)
+![沒標語言的流程圖（手機・深色）](images/MS-65-untagged-mobile-dark.png)
+
+---

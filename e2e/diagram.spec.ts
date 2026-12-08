@@ -74,4 +74,13 @@ test('task description draws Mermaid diagrams', async ({ page }, info) => {
   expect(await page.locator('.prose-md [onerror], .prose-md .mermaid-figure script').count()).toBe(0)
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined()
   expect(await page.evaluate(noPageScroll)).toBe(true)
+
+  // A ``` block without the language still draws when it starts like a diagram; other code stays code.
+  await page.getByLabel('說明（Markdown）').fill(
+    ['```', 'flowchart TD', '    A[Christmas] -->|Get money| B(Go shopping)', '    B --> C{Let me think}', '    C -->|One| D[Laptop]', '    C -->|Two| E[iPhone]', '```', '', '```', 'print("flowchart")', '```'].join('\n'),
+  )
+  await expect(page.locator('.prose-md .mermaid-figure')).toContainText('Let me think', { timeout: 30_000 })
+  await expect(page.locator('.prose-md pre code').filter({ hasText: 'print("flowchart")' })).toBeVisible()
+  await page.locator('.prose-md .mermaid-figure').first().scrollIntoViewIfNeeded()
+  await shot(page, info, 'MS-65', 'untagged')
 })

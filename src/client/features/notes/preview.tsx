@@ -158,6 +158,14 @@ const BlockView = memo(function BlockView({
   )
 })
 
+const DIAGRAM_START =
+  /^\s*(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|[a-zA-Z]+-beta)\b/
+
+function isDiagram(code: HTMLElement) {
+  if (code.classList.contains('language-mermaid')) return true
+  return ![...code.classList].some((c) => c.startsWith('language-')) && DIAGRAM_START.test(code.textContent ?? '')
+}
+
 /** Sanitized HTML whose `<span data-ref>` placeholders become live pills via portals (keeps app context). */
 export function Html({ html, className }: { html: string; className?: string }) {
   const { t } = useI18n()
@@ -170,14 +178,15 @@ export function Html({ html, className }: { html: string; className?: string }) 
     setSlots(found)
     let live = true
     let unmount: (() => void) | undefined
-    // ```mermaid blocks become diagrams; Mermaid (large) loads only when a page has one.
-    const diagrams = [...el.querySelectorAll<HTMLElement>('pre > code.language-mermaid')]
+    // ```mermaid blocks become diagrams, and so do untagged ``` blocks that start like one
+    // (people often forget the language). Mermaid (large) loads only when a page has one.
+    const diagrams = [...el.querySelectorAll<HTMLElement>('pre > code')].filter(isDiagram)
     if (diagrams.length)
       import('../../lib/mermaid').then(({ mountDiagrams }) => {
         if (live) unmount = mountDiagrams(el, diagrams, t('markdown.diagramError'))
       })
     // Fenced code gets syntax colours; the highlighter loads only when a page has code.
-    const blocks = [...el.querySelectorAll<HTMLElement>('pre > code:not(.language-mermaid)')]
+    const blocks = [...el.querySelectorAll<HTMLElement>('pre > code')].filter((c) => !diagrams.includes(c))
     if (blocks.length)
       import('../files/highlight').then(({ highlightFence }) => {
         if (!live) return
