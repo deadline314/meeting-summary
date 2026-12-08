@@ -6,7 +6,25 @@ import { badRequest } from '../lib/errors'
 import { authenticateRunner, claim, jobFile, submitResult } from '../services/grader'
 import { notesMentioning } from '../services/notes'
 import { issuesLinkedToTask } from '../services/issue-tasks'
-import { createTask, getTask, leaderboard, listSubmissions, listTasks, myBest, submissionLog, submit, taskDetail, taskOverview, updateTask } from '../services/tasks'
+import {
+  createTask,
+  deleteTask,
+  deletedTasks,
+  getTask,
+  leaderboard,
+  listSubmissions,
+  listTasks,
+  myBest,
+  purgeTask,
+  restoreTask,
+  submissionLog,
+  submit,
+  taskDetail,
+  taskImpact,
+  taskOverview,
+  TRASH_DAYS,
+  updateTask,
+} from '../services/tasks'
 import { refResolvers, slices } from './home'
 
 export const taskRoutes = new Hono<AppEnv>()
@@ -54,6 +72,19 @@ taskRoutes.get('/tasks', async (c) => c.json(await listTasks(ctxOf(c), parse(z.o
 taskRoutes.post('/tasks', async (c) => {
   const ctx = ctxOf(c)
   return c.json({ task: await taskDetail(ctx, await createTask(ctx, await body(c, z.object(taskFields)))) }, 201)
+})
+
+// Trash (MS-69). Registered before `/tasks/:id` so `trash` is not read as an id.
+taskRoutes.get('/tasks/trash', async (c) => c.json({ items: await deletedTasks(ctxOf(c)), days: TRASH_DAYS }))
+taskRoutes.get('/tasks/:id/impact', async (c) => c.json(await taskImpact(ctxOf(c), c.req.param('id'))))
+taskRoutes.delete('/tasks/:id', async (c) => c.json(await deleteTask(ctxOf(c), c.req.param('id'))))
+taskRoutes.post('/tasks/:id/restore', async (c) => {
+  const ctx = ctxOf(c)
+  return c.json({ task: await taskDetail(ctx, await restoreTask(ctx, c.req.param('id'))) })
+})
+taskRoutes.delete('/tasks/:id/purge', async (c) => {
+  await purgeTask(ctxOf(c), c.req.param('id'))
+  return c.json({ ok: true })
 })
 
 taskRoutes.get('/tasks/:id', async (c) => {

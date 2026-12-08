@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { Ctx } from '../context'
 import { isAdmin, requireScope } from '../context'
-import { files, projects, submissions, taskAudience, tasks, users, type ResultDetail } from '../db/schema'
+import { files, issues, issueTasks, notifications, projects, references, submissions, taskAudience, tasks, users, type ResultDetail } from '../db/schema'
 import { newId } from '../lib/crypto'
 import { AppError, badRequest, conflict, notFound } from '../lib/errors'
 import { activity } from './activity'
@@ -67,7 +67,8 @@ export function seeable(ctx: Pick<Ctx, 'user'>, t: Pick<Task, 'status' | 'projec
 
 export async function getTask(ctx: Ctx, id: string) {
   const t = await ctx.db.select().from(tasks).where(eq(tasks.id, id)).get()
-  if (!t || !(await canSee(ctx, t))) throw notFound()
+  // A task in the trash is gone for everyone, managers included, until it is restored.
+  if (!t || t.deletedAt || !(await canSee(ctx, t))) throw notFound()
   return t
 }
 
@@ -163,6 +164,7 @@ export async function createTask(ctx: Ctx, input: TaskInput) {
     timeoutSec: input.timeoutSec ?? def.timeoutSec,
     memoryMb: input.memoryMb ?? def.memoryMb,
     trialPassedAt: null,
+    deletedAt: null,
     createdBy: ctx.user.id,
     createdAt: now,
     updatedAt: now,
@@ -264,6 +266,7 @@ export async function listTasks(ctx: Ctx, o: TaskListQuery = {}) {
   const limit = o.limit ?? 30
   const visible = admin ? [] : await visibleProjectIds(ctx)
   const where = and(
+    isNull(tasks.deletedAt),
     admin && !o.publishedOnly ? sql`${tasks.status} != 'archived'` : eq(tasks.status, 'published'),
     admin ? undefined : or(isNull(tasks.projectId), visible.length ? inArray(tasks.projectId, visible) : sql`0`),
     admin ? undefined : inAudience(ctx.user.id),
@@ -460,13 +463,132 @@ export async function recordResult(ctx: Pick<Ctx, 'db' | 'env' | 'waitUntil'>, s
       .where(eq(submissions.id, submissionId)),
     ...(s.isTrial && r.status === 'passed' ? [ctx.db.update(tasks).set({ trialPassedAt: now }).where(eq(tasks.id, s.taskId))] : []),
   ])
-  const t = await ctx.db.select({ id: tasks.id, title: tasks.title, audience: tasks.audience }).from(tasks).where(eq(tasks.id, s.taskId)).get()
+  const t = await ctx.db.select({ id: tasks.id, title: tasks.title, audience: tasks.audience, deletedAt: tasks.deletedAt }).from(tasks).where(eq(tasks.id, s.taskId)).get()
   const user = await ctx.db.select().from(users).where(eq(users.id, s.userId)).get()
   if (user) {
     const sys = { db: ctx.db, env: ctx.env, user: { ...user, id: SYSTEM_ACTOR }, source: 'system' as const, requestId: '', origin: '', waitUntil: ctx.waitUntil }
     // Someone taken off the task since submitting no longer hears about it (MS-68).
-    if (t && (await assignedTo(ctx, t, user))) notify(sys, [s.userId], { type: 'submission_result', entityType: 'task', entityId: s.taskId, data: { submissionId, status: r.status, title: t?.title ?? '' } })
+    if (t && !t.deletedAt && (await assignedTo(ctx, t, user))) notify(sys, [s.userId], { type: 'submission_result', entityType: 'task', entityId: s.taskId, data: { submissionId, status: r.status, title: t?.title ?? '' } })
     await activity({ db: ctx.db, user, source: 'system' }, { entityType: 'submission', entityId: submissionId, action: r.status, data: { taskId: s.taskId, title: t?.title ?? '', score: r.score ?? '' } }).run()
+  }
+}
+
+// ---------- trash (MS-69) ----------
+
+const DAY_MS = 86400_000
+export const TRASH_DAYS = 30
+
+/** What deleting a task takes with it, for the confirmation dialog and the MCP result. */
+export async function taskImpact(ctx: Ctx, id: string) {
+  requireAdmin(ctx)
+  return impactOf(ctx, await getTask(ctx, id))
+}
+
+async function impactOf(ctx: Ctx, t: Task) {
+  const [s, f, i] = await Promise.all([
+    ctx.db.select({ n: sql<number>`count(*)` }).from(submissions).where(and(eq(submissions.taskId, t.id), eq(submissions.isTrial, false))).get(),
+    ctx.db.select({ n: sql<number>`count(*)` }).from(files).where(and(eq(files.parentType, 'task_file'), eq(files.parentId, t.id), isNull(files.deletedAt))).get(),
+    ctx.db
+      .select({ n: sql<number>`count(*)` })
+      .from(issueTasks)
+      .innerJoin(issues, eq(issues.id, issueTasks.issueId))
+      .where(and(eq(issueTasks.taskId, t.id), isNull(issues.deletedAt)))
+      .get(),
+  ])
+  return { submissions: s?.n ?? 0, attachments: f?.n ?? 0, issues: i?.n ?? 0, trashDays: TRASH_DAYS }
+}
+
+/** Moves a task to the trash: everything hanging off it is hidden, nothing is lost until it is purged. */
+export async function deleteTask(ctx: Ctx, id: string) {
+  requireScope(ctx, 'write')
+  requireAdmin(ctx)
+  const t = await getTask(ctx, id)
+  const impact = await impactOf(ctx, t)
+  const now = Date.now()
+  const res = await ctx.db.batch([
+    ctx.db.update(tasks).set({ deletedAt: now, updatedAt: now, version: sql`${tasks.version} + 1` }).where(and(eq(tasks.id, id), isNull(tasks.deletedAt))),
+    activity(ctx, { entityType: 'task', entityId: id, action: 'deleted', data: { title: t.title, ...impact } }),
+  ])
+  if (res[0].meta.changes === 0) throw notFound()
+  return { ...impact, purgeAt: now + TRASH_DAYS * DAY_MS }
+}
+
+async function trashed(ctx: Ctx, id: string) {
+  requireAdmin(ctx)
+  const t = await ctx.db.select().from(tasks).where(and(eq(tasks.id, id), isNotNull(tasks.deletedAt))).get()
+  if (!t) throw notFound()
+  return t
+}
+
+export async function restoreTask(ctx: Ctx, id: string) {
+  requireScope(ctx, 'write')
+  const t = await trashed(ctx, id)
+  const next = { deletedAt: null, updatedAt: Date.now(), version: t.version + 1 }
+  await ctx.db.batch([
+    ctx.db.update(tasks).set(next).where(eq(tasks.id, id)),
+    activity(ctx, { entityType: 'task', entityId: id, action: 'restored', data: { title: t.title } }),
+  ])
+  return { ...t, ...next }
+}
+
+/** The trash, newest first, with when each task will be purged on its own. */
+export async function deletedTasks(ctx: Ctx) {
+  requireAdmin(ctx)
+  const rows = await ctx.db
+    .select({ id: tasks.id, title: tasks.title, status: tasks.status, deletedAt: tasks.deletedAt })
+    .from(tasks)
+    .where(isNotNull(tasks.deletedAt))
+    .orderBy(desc(tasks.deletedAt))
+    .limit(100)
+    .all()
+  return rows.map((r) => ({ ...r, purgeAt: r.deletedAt! + TRASH_DAYS * DAY_MS }))
+}
+
+/** Permanent delete, only from the trash (like projects: archive first). */
+export async function purgeTask(ctx: Ctx, id: string) {
+  requireScope(ctx, 'manage')
+  const t = await trashed(ctx, id)
+  await purge(ctx, t, activity(ctx, { entityType: 'task', entityId: t.id, action: 'purged', data: { title: t.title } }))
+}
+
+/**
+ * Removes a task and everything that hangs off it. Stored files go first, so a failure leaves rows
+ * pointing at missing objects (still in the trash, purged again next time) rather than orphaned objects.
+ */
+async function purge(ctx: Pick<Ctx, 'db' | 'env'>, t: Pick<Task, 'id'>, record: ReturnType<typeof activity>) {
+  const subs = ctx.db.select({ id: submissions.id }).from(submissions).where(eq(submissions.taskId, t.id))
+  const owned = or(
+    and(inArray(files.parentType, ['task', 'task_asset', 'task_file']), eq(files.parentId, t.id)),
+    and(eq(files.parentType, 'submission'), inArray(files.parentId, subs)),
+  )
+  const keys = (await ctx.db.select({ key: files.r2Key, kind: files.kind }).from(files).where(owned).all()).filter((f) => f.kind !== 'drive' && f.key).map((f) => f.key)
+  // R2 deletes at most 1000 keys per call.
+  for (let i = 0; i < keys.length; i += 1000) await ctx.env.FILES.delete(keys.slice(i, i + 1000))
+  await ctx.db.batch([
+    ctx.db.delete(files).where(owned),
+    ctx.db.delete(submissions).where(eq(submissions.taskId, t.id)),
+    ctx.db.delete(taskAudience).where(eq(taskAudience.taskId, t.id)),
+    ctx.db.delete(issueTasks).where(eq(issueTasks.taskId, t.id)),
+    ctx.db.delete(notifications).where(and(eq(notifications.entityType, 'task'), eq(notifications.entityId, t.id))),
+    ctx.db.delete(references).where(and(eq(references.targetType, 'task'), eq(references.targetId, t.id))),
+    ctx.db.delete(tasks).where(eq(tasks.id, t.id)),
+    record,
+  ])
+}
+
+/** Sweep: purges tasks that have been in the trash past `TRASH_DAYS`, a few per run. */
+export async function purgeExpiredTasks(db: Ctx['db'], env: Env) {
+  const old = await db
+    .select({ id: tasks.id, title: tasks.title })
+    .from(tasks)
+    .where(lt(tasks.deletedAt, Date.now() - TRASH_DAYS * DAY_MS))
+    .limit(10)
+    .all()
+  const sys = { db, env, user: { id: SYSTEM_ACTOR } as Ctx['user'], source: 'system' as const }
+  for (const t of old) {
+    await purge(sys, t, activity(sys, { entityType: 'task', entityId: t.id, action: 'purge_expired', data: { title: t.title, days: TRASH_DAYS } })).catch((err) =>
+      log('error', 'task purge failed', { taskId: t.id, ...errorFields(err) }),
+    )
   }
 }
 

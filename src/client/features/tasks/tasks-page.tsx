@@ -1,8 +1,8 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTour } from '../../app/tour'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { CalendarClock, CheckSquare, ChevronRight, CircleDot, ExternalLink, History, Link2, Plus, Settings2, Trophy, Users } from 'lucide-react'
+import { CalendarClock, CheckSquare, ChevronRight, CircleDot, ExternalLink, History, Link2, Plus, RotateCcw, Settings2, Trash2, Trophy, Users } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useActions } from '../../lib/actions'
 import { api } from '../../lib/api'
@@ -13,8 +13,9 @@ import { Button } from '../../ui/button'
 import { cx } from '../../ui/cx'
 import { Badge, Card, EmptyState, PageHeader, Skeleton } from '../../ui/misc'
 import { ContextMenu, CtxItem, CtxLabel, CtxSeparator, copyText, openInNewTab, siteLink } from '../../ui/context-menu'
-import { toastError } from '../../ui/toast'
-import type { Task } from './model'
+import { confirm } from '../../ui/dialog'
+import { toast, toastError } from '../../ui/toast'
+import { useDeleteTask, useRestoreTask, type Task } from './model'
 import { SubmissionBadge } from './status'
 
 const PAGE = 24
@@ -105,6 +106,7 @@ export function TasksPage() {
           </section>
         </div>
       )}
+      {admin && <Trash />}
     </div>
   )
 }
@@ -137,6 +139,7 @@ function TaskContextMenu({ task, children }: { task: Task; children: React.React
   const navigate = useNavigate()
   const path = `/tasks/${task.id}`
   const go = (tab?: 'leaderboard' | 'settings') => navigate({ to: path, search: tab ? { tab } : {} })
+  const del = useDeleteTask()
   return (
     <ContextMenu
       menu={
@@ -162,6 +165,9 @@ function TaskContextMenu({ task, children }: { task: Task; children: React.React
               <CtxItem icon={<Settings2 />} onSelect={() => go('settings')}>
                 {t('ctx.editTask')}
               </CtxItem>
+              <CtxItem icon={<Trash2 />} danger onSelect={() => void del(task)}>
+                {t('tasks.delete')}
+              </CtxItem>
             </>
           )}
         </>
@@ -169,6 +175,73 @@ function TaskContextMenu({ task, children }: { task: Task; children: React.React
     >
       {children}
     </ContextMenu>
+  )
+}
+
+type Trashed = { id: string; title: string; deletedAt: number; purgeAt: number }
+
+/** Managers' trash (MS-69): deleted tasks, restorable until purged. Folded like "Past due". */
+function Trash() {
+  const { t, fmt } = useI18n()
+  const [open, setOpen] = useState(false)
+  const q = useQuery({ queryKey: ['tasks', 'trash'], queryFn: () => api<{ items: Trashed[]; days: number }>('/api/tasks/trash') })
+  const restore = useRestoreTask()
+  const now = useNow(60_000)
+  const items = q.data?.items ?? []
+  const purge = async (x: Trashed) => {
+    if (!(await confirm({ title: t('tasks.trash.purgeTitle', { title: x.title }), body: t('tasks.trash.purgeBody'), confirmLabel: t('tasks.trash.purge'), danger: true }))) return
+    try {
+      await api(`/api/tasks/${x.id}/purge`, { method: 'DELETE' })
+      toast(t('tasks.trash.purged', { title: x.title }))
+      q.refetch()
+    } catch (err) {
+      toastError(err)
+    }
+  }
+  return (
+    <section data-testid="tasks-trash" className="mt-8">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((x) => !x)}
+        className="mb-3 flex min-h-11 items-center gap-2 rounded-lg pr-2 text-sm font-semibold text-fg-2 hover:text-fg md:min-h-8"
+      >
+        <ChevronRight className={cx('size-4 text-fg-4 transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} />
+        <Trash2 className="size-4 text-fg-4" />
+        {t('tasks.trash.title')}
+        <span className="font-normal text-fg-4">{items.length}</span>
+      </button>
+      {open && (
+        <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
+          <Card>
+            {q.isPending ? (
+              <Skeleton className="m-4 h-10" />
+            ) : !items.length ? (
+              <EmptyState icon={<Trash2 />} title={t('tasks.trash.empty')} hint={t('tasks.trash.emptyHint', { days: q.data?.days ?? 30 })} />
+            ) : (
+              <ul className="divide-y divide-line">
+                {items.map((x) => (
+                  <li key={x.id} data-testid="trash-row" className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+                    <div className="min-w-0 flex-1 max-sm:basis-full">
+                      <div className="truncate font-medium">{x.title}</div>
+                      <div className="text-xs text-fg-4">{t('tasks.trash.when', { time: fmt.dateTime(x.deletedAt), days: Math.ceil((x.purgeAt - Math.max(now, x.deletedAt)) / 86400_000) })}</div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button icon={<RotateCcw className="size-4" />} onClick={() => restore(x)}>
+                        {t('tasks.trash.restore')}
+                      </Button>
+                      <Button variant="ghost" className="text-danger!" onClick={() => purge(x)}>
+                        {t('tasks.trash.purge')}
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </motion.div>
+      )}
+    </section>
   )
 }
 

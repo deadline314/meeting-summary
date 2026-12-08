@@ -224,6 +224,8 @@ export const tasks = sqliteTable('tasks', {
   timeoutSec: integer('timeout_sec').notNull().default(300),
   memoryMb: integer('memory_mb').notNull().default(2048),
   trialPassedAt: ts('trial_passed_at'),
+  /** In the trash (MS-69): hidden everywhere, restorable until purged. */
+  deletedAt: ts('deleted_at'),
   createdBy: text('created_by').notNull(),
   createdAt: ts('created_at').notNull(),
   updatedAt: ts('updated_at').notNull(),

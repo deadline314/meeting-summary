@@ -1,6 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { useI18n, type MsgKey } from '../../lib/i18n'
+import { confirm } from '../../ui/dialog'
+import { toast, toastError } from '../../ui/toast'
 
 export type Task = {
   id: string
@@ -81,5 +83,68 @@ export function useResultMessage() {
     if (!m.startsWith('@')) return m
     const [key, n] = m.slice(1).split(':')
     return t(key as MsgKey, { n: n ?? '' })
+  }
+}
+
+// ---------- trash (MS-69) ----------
+
+type Impact = { submissions: number; attachments: number; issues: number; trashDays: number }
+
+/** Lists, pages and pills that show tasks refresh after a delete or restore. */
+function useRefreshTasks() {
+  const qc = useQueryClient()
+  return (id: string) => {
+    qc.invalidateQueries({ queryKey: ['tasks'] })
+    qc.invalidateQueries({ queryKey: ['task', id] })
+    qc.invalidateQueries({ queryKey: ['home'] })
+    qc.invalidateQueries({ queryKey: ['issue-tasks'] })
+    qc.invalidateQueries({ queryKey: ['notifications'] })
+  }
+}
+
+export function useRestoreTask() {
+  const { t } = useI18n()
+  const refresh = useRefreshTasks()
+  return async (task: Pick<Task, 'id' | 'title'>) => {
+    try {
+      await api(`/api/tasks/${task.id}/restore`, { method: 'POST' })
+      refresh(task.id)
+      toast(t('tasks.restored', { title: task.title }))
+      return true
+    } catch (err) {
+      toastError(err)
+      return false
+    }
+  }
+}
+
+/** Confirms with what goes along, moves the task to the trash and offers undo. Resolves true once deleted. */
+export function useDeleteTask() {
+  const { t } = useI18n()
+  const refresh = useRefreshTasks()
+  const restore = useRestoreTask()
+  return async (task: Pick<Task, 'id' | 'title'>) => {
+    try {
+      const n = await api<Impact>(`/api/tasks/${task.id}/impact`)
+      const body = (
+        <div data-testid="task-delete-impact">
+          <p>{t('tasks.delete.with')}</p>
+          <ul className="my-2 list-disc pl-5">
+            <li>{t('tasks.delete.subs', { n: n.submissions })}</li>
+            <li>{t('tasks.delete.files', { n: n.attachments })}</li>
+            <li>{t('tasks.delete.issues', { n: n.issues })}</li>
+          </ul>
+          <p className="text-fg-3">{t('tasks.delete.restoreHint', { days: n.trashDays })}</p>
+        </div>
+      )
+      if (!(await confirm({ title: t('tasks.delete.title', { title: task.title }), body, confirmLabel: t('common.delete'), danger: true }))) return false
+      await api(`/api/tasks/${task.id}`, { method: 'DELETE' })
+      refresh(task.id)
+      toast(t('tasks.delete.done', { title: task.title }), 'success', undefined, { label: t('tasks.undo'), run: () => void restore(task) })
+      return true
+    } catch (err) {
+      toastError(err)
+      return false
+    }
   }
 }

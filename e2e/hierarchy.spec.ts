@@ -262,7 +262,7 @@ test('context menus: task card (staff) and attachment', async ({ page, browser }
   await page.goto('/tasks')
   await openMenu(page, page.getByRole('link', { name: new RegExp(`右鍵任務 ${c.tag}`) }), mobile)
   await expect(page.getByRole('menu')).toBeVisible()
-  expect(await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).toEqual(['開啟', '在新分頁開啟', '複製連結', '排行榜', '編輯任務設定'])
+  expect(await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).toEqual(['開啟', '在新分頁開啟', '複製連結', '排行榜', '編輯任務設定', '刪除任務'])
   await page.getByRole('menuitem', { name: '編輯任務設定' }).click()
   await expect(page).toHaveURL(/tab=settings/)
 

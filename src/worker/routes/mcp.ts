@@ -12,7 +12,24 @@ import { access, addMembers, createProject, listProjects, projectDto, setProject
 import { directory } from '../services/users'
 import { getFile, listFiles, readFileText } from '../services/files'
 import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
-import { createTask, getTask, LOG_CHUNK, leaderboard, listSubmissions, listTasks, myBest, submissionLog, taskDetail, taskOverview, updateTask, type Submission } from '../services/tasks'
+import {
+  createTask,
+  deleteTask,
+  getTask,
+  LOG_CHUNK,
+  leaderboard,
+  listSubmissions,
+  listTasks,
+  myBest,
+  purgeTask,
+  restoreTask,
+  submissionLog,
+  taskDetail,
+  taskOverview,
+  TRASH_DAYS,
+  updateTask,
+  type Submission,
+} from '../services/tasks'
 import { taskFields, taskListQuery } from './tasks'
 
 /*
@@ -195,6 +212,17 @@ const TOOLS: Tool[] = [
       idempotent(ctx, op, async () => taskDetail(ctx, await updateTask(ctx, id, version ?? (await getTask(ctx, id)).version, patch))),
   ),
   tool(
+    'task_delete',
+    `Delete a task (teachers only). It moves to the trash with all its submissions, grading results, leaderboard, attachments, assignees and issue links hidden; task_restore brings everything back within ${TRASH_DAYS} days, after which it is deleted for good. Returns how many submissions, attachments and linked issues went with it. permanent: true deletes a task already in the trash for good right away (stored files included; cannot be undone; needs a "manage" key).`,
+    z.object({ taskId, permanent: z.boolean().default(false).describe('Delete a task that is already in the trash for good') }),
+    async (ctx, a) => {
+      if (!a.permanent) return { deleted: true, ...(await deleteTask(ctx, a.taskId)) }
+      await purgeTask(ctx, a.taskId)
+      return { purged: true }
+    },
+  ),
+  tool('task_restore', 'Bring a deleted task back from the trash with everything it had (teachers only).', z.object({ taskId }), async (ctx, a) => taskDetail(ctx, await restoreTask(ctx, a.taskId))),
+  tool(
     'task_leaderboard',
     'Ranked best passing score per student (userId → users_list for names), plus your own row.',
     z.object({ taskId, offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(200).default(50) }),
@@ -233,7 +261,7 @@ const TOOLS: Tool[] = [
   ),
 ]
 
-const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_duplicate', 'note_create', 'task_create', 'task_update'])
+const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_duplicate', 'note_create', 'task_create', 'task_update', 'task_delete', 'task_restore'])
 const MANAGE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close'])
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> }

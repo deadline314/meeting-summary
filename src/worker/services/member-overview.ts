@@ -37,7 +37,7 @@ export async function memberOverview(ctx: Ctx, userId: string, tzOffsetMin: numb
       .select({ id: submissions.id, taskId: submissions.taskId, title: tasks.title, status: submissions.status, score: submissions.score, isTrial: submissions.isTrial, createdAt: submissions.createdAt })
       .from(submissions)
       .innerJoin(tasks, eq(tasks.id, submissions.taskId))
-      .where(and(eq(submissions.userId, userId), eq(submissions.isTrial, false)))
+      .where(and(eq(submissions.userId, userId), eq(submissions.isTrial, false), isNull(tasks.deletedAt)))
       .orderBy(desc(submissions.createdAt))
       .limit(30)
       .all(),

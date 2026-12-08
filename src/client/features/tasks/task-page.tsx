@@ -1,6 +1,6 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, BarChart3, CalendarClock, ChevronDown, Code2, Download, FileUp, ListChecks, Settings2, Table2, Trophy, Upload, Users, XCircle, CheckCircle2, FileText, Paperclip } from 'lucide-react'
+import { AlertTriangle, BarChart3, CalendarClock, ChevronDown, Code2, Download, FileUp, ListChecks, Settings2, Table2, Trophy, Upload, Users, XCircle, CheckCircle2, FileText, Paperclip, MoreHorizontal, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { api } from '../../lib/api'
@@ -10,7 +10,8 @@ import { renderMarkdown } from '../../lib/markdown'
 import { useMe } from '../../lib/session'
 import { fileUrl } from '../../lib/upload'
 import { UserAvatar, UserName } from '../../ui/avatar'
-import { Button } from '../../ui/button'
+import { Button, IconButton } from '../../ui/button'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui/menu'
 import { cx } from '../../ui/cx'
 import { Bar, CountUp } from '../../ui/chart'
 import { Badge, Card, EmptyState, Skeleton } from '../../ui/misc'
@@ -21,7 +22,7 @@ import { isTable } from '../data/parse'
 import { FilesPanel, useFiles } from '../files/files-panel'
 import { Html } from '../notes/preview'
 import { IssueStatusIcon } from '../projects/icons'
-import { pending, useResultMessage, useSubmissions, useTask, type Submission, type Task } from './model'
+import { pending, useDeleteTask, useResultMessage, useSubmissions, useTask, type Submission, type Task } from './model'
 import { SubmissionBadge } from './status'
 import { AudienceBadge } from './audience'
 import { TaskSettings } from './task-settings'
@@ -70,6 +71,7 @@ export function TaskPage({ id, tab, onTab }: { id: string; tab?: TaskTab; onTab(
             <AudienceBadge task={task} />
           </div>
         </div>
+        {task.canManage && <TaskMenu task={task} />}
       </div>
       <TabBar value={active} onChange={onTab} tabs={tabs} />
       <motion.div key={active} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }} className="mt-6">
@@ -80,6 +82,25 @@ export function TaskPage({ id, tab, onTab }: { id: string; tab?: TaskTab; onTab(
         {active === 'settings' && task.canManage && <TaskSettings task={task} />}
       </motion.div>
     </div>
+  )
+}
+
+/** Managers' task actions (MS-69). */
+function TaskMenu({ task }: { task: Task }) {
+  const t = useT()
+  const navigate = useNavigate()
+  const del = useDeleteTask()
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <IconButton label={t('common.more')} icon={<MoreHorizontal />} data-testid="task-menu" />
+      </MenuTrigger>
+      <MenuContent>
+        <MenuItem icon={<Trash2 />} danger onSelect={async () => (await del(task)) && navigate({ to: '/tasks' })}>
+          {t('tasks.delete')}
+        </MenuItem>
+      </MenuContent>
+    </Menu>
   )
 }
 

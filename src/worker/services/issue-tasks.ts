@@ -57,7 +57,8 @@ export async function issueTaskProgress(ctx: Ctx, ref: string) {
       .from(issueTasks)
       .innerJoin(tasks, eq(tasks.id, issueTasks.taskId))
       // Tasks assigned to others are left out as if they did not exist (MS-68).
-      .where(and(eq(issueTasks.issueId, issue.id), isAdmin(ctx.user) ? undefined : inAudience(ctx.user.id)))
+      // Tasks in the trash drop out too, and come back when restored (MS-69).
+      .where(and(eq(issueTasks.issueId, issue.id), isNull(tasks.deletedAt), isAdmin(ctx.user) ? undefined : inAudience(ctx.user.id)))
       .orderBy(asc(issueTasks.createdAt))
       .all(),
     ctx.db.select({ userId: issueAssignees.userId }).from(issueAssignees).where(eq(issueAssignees.issueId, issue.id)).orderBy(asc(issueAssignees.position)).limit(1).get(),

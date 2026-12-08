@@ -20,11 +20,17 @@ export async function signIn(req: APIRequestContext, who: string, name: string) 
 export async function becomeTeacher(page: Page, who: string, name: string) {
   await page.request.post('/auth/dev', { data: { email: email(who), name } })
   await page.request.patch('/api/me', { data: { onboarded: true, prefs: { toursSeen: ['notes', 'tasks', 'projects'] } } })
-  const owner = await page.context().browser()!.newContext({ baseURL: 'http://localhost:5174' })
-  await owner.request.post('/auth/dev', { data: { email: 'teacher@example.com', name: '系統老師' } })
   const id = (await (await page.request.get('/api/me')).json()).user.id
-  await owner.request.patch(`/api/admin/members/${id}`, { data: { role: 'owner' } })
-  await owner.close()
+  // On a fresh database parallel workers create the owner account at once and one of them can lose:
+  // retry until the role sticks.
+  for (let i = 0; i < 5; i++) {
+    const owner = await page.context().browser()!.newContext({ baseURL: 'http://localhost:5174' })
+    await owner.request.post('/auth/dev', { data: { email: 'teacher@example.com', name: '系統老師' } })
+    await owner.request.patch(`/api/admin/members/${id}`, { data: { role: 'owner' } })
+    await owner.close()
+    if ((await (await page.request.get('/api/me')).json()).user.role === 'owner') return
+  }
+  throw new Error('could not make the test user an owner')
 }
 
 export async function newUserPage(browser: Browser, info: TestInfo, who: string, name: string) {

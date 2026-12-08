@@ -10,7 +10,11 @@ export const notificationRoutes = new Hono<AppEnv>()
 notificationRoutes.get('/notifications', async (c) => {
   const ctx = ctxOf(c)
   const q = parse(z.object({ before: z.coerce.number().int().optional(), limit: z.coerce.number().int().min(1).max(50).default(20) }), c.req.query())
-  const mine = eq(notifications.userId, ctx.user.id)
+  // Notifications about a task in the trash stay out of sight until it is restored (MS-69).
+  const mine = and(
+    eq(notifications.userId, ctx.user.id),
+    sql`not (${notifications.entityType} = 'task' and exists (select 1 from tasks t where t.id = ${notifications.entityId} and t.deleted_at is not null))`,
+  )
   const [items, unread, unreadIssues] = await Promise.all([
     ctx.db
       .select()
