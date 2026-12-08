@@ -11,8 +11,9 @@ import { createNote, getNote, listNotes, noteMarkdown } from '../services/notes'
 import { access, addMembers, createProject, listProjects, projectDto, setProjectState } from '../services/projects'
 import { directory } from '../services/users'
 import { getFile, listFiles, readFileText } from '../services/files'
-import { listSubmissions, listTasks } from '../services/tasks'
 import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
+import { createTask, getTask, LOG_CHUNK, leaderboard, listSubmissions, listTasks, myBest, submissionLog, taskDto, taskOverview, updateTask, type Submission } from '../services/tasks'
+import { taskFields } from './tasks'
 
 /*
  * Model Context Protocol over Streamable HTTP, stateless: every POST is one JSON-RPC
@@ -24,6 +25,7 @@ type Tool = { name: string; description: string; input: z.ZodObject; run(ctx: Ct
 
 const status = z.enum(ISSUE_STATUSES)
 const priority = z.enum(ISSUE_PRIORITIES)
+const taskId = z.string().describe('Task id, from tasks_list')
 const operationId = z.string().max(100).optional().describe('Idempotency key: retries with the same id do not repeat the write')
 
 const tool = <T extends z.ZodObject>(name: string, description: string, input: T, run: (ctx: Ctx, args: z.infer<T>) => Promise<unknown>): Tool => ({ name, description, input, run: run as Tool['run'] })
@@ -165,9 +167,70 @@ const TOOLS: Tool[] = [
     if (f.parentType !== 'task_file' || f.parentId !== a.taskId || f.kind === 'drive') throw notFound()
     return { name: f.name, text: await readFileText(ctx, f) }
   }),
+  tool('task_get', 'Get one task: Markdown description, dates, submission rules, and your best result.', z.object({ taskId }), async (ctx, a) => {
+    const t = await getTask(ctx, a.taskId)
+    return { ...taskDto(ctx, t), ...(await myBest(ctx, t)) }
+  }),
+  tool(
+    'task_create',
+    'Create a task as a draft (teachers only). Publish it with task_update after a passing trial run on the website.',
+    z.object({ ...taskFields, operationId }),
+    async (ctx, { operationId: op, ...input }) => idempotent(ctx, op, async () => taskDto(ctx, await createTask(ctx, input))),
+  ),
+  tool(
+    'task_update',
+    'Change some fields of a task (teachers only); omitted fields stay. status publishes, unpublishes (draft) or archives it.',
+    z.object({
+      taskId,
+      version: z.number().int().optional().describe('From task_get, to avoid overwriting someone else; omitted means "latest"'),
+      ...z.object(taskFields).partial().shape,
+      status: z.enum(['draft', 'published', 'archived']).optional().describe('Publishing needs a passing trial run since the last grading change'),
+      regradeAll: z.boolean().optional().describe('Re-grade every submission (after fixing the grader)'),
+      operationId,
+    }),
+    async (ctx, { taskId: id, version, operationId: op, ...patch }) =>
+      idempotent(ctx, op, async () => taskDto(ctx, await updateTask(ctx, id, version ?? (await getTask(ctx, id)).version, patch))),
+  ),
+  tool(
+    'task_leaderboard',
+    'Ranked best passing score per student (userId → users_list for names), plus your own row.',
+    z.object({ taskId, offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(200).default(50) }),
+    async (ctx, { taskId: id, ...page }) => leaderboard(ctx, id, page),
+  ),
+  tool(
+    'task_submissions',
+    'Submissions with status, score, failure reason and per-test results, newest first. Yours by default; teachers may pass userId or all.',
+    z.object({
+      taskId,
+      userId: z.string().optional().describe("A student's id (teachers only); omit for your own"),
+      all: z.boolean().default(false).describe("Every student's submissions (teachers only)"),
+      trial: z.boolean().default(false).describe("Teachers' trial runs instead of real submissions"),
+      offset: z.number().int().min(0).default(0),
+      limit: z.number().int().min(1).max(100).default(30),
+    }),
+    async (ctx, { taskId: id, ...o }) => {
+      const r = await listSubmissions(ctx, id, o)
+      return { total: r.total, items: r.items.map(({ log, ...s }) => ({ ...s, logLength: log?.length ?? 0 })) }
+    },
+  ),
+  tool('task_overview', "Teachers only: each student's best result and attempts, who has not submitted, and the commonest failure reasons.", z.object({ taskId }), async (ctx, a) => {
+    const o = await taskOverview(ctx, a.taskId)
+    // Best rows are whole submissions; drop logs so one call stays small.
+    const pick = (b: Submission | null) => b && { submissionId: b.id, status: b.status, score: b.score, message: b.message, createdAt: b.createdAt }
+    return { ...o, perUser: o.perUser.map((p) => ({ ...p, best: pick(p.best as Submission | null) })) }
+  }),
+  tool(
+    'task_submission_log',
+    `Read a submission's grading log (yours, or any if you are a teacher) in slices of up to ${LOG_CHUNK} characters, starting from the end where errors usually are. Pass the returned start as end to read the slice before it; start 0 means you have reached the beginning.`,
+    z.object({
+      submissionId: z.string().describe('From task_submissions'),
+      end: z.number().int().min(0).optional().describe('Read the slice ending at this character; omit for the end of the log'),
+    }),
+    async (ctx, a) => ({ submissionId: a.submissionId, ...(await submissionLog(ctx, a.submissionId, a.end)) }),
+  ),
 ]
 
-const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_duplicate', 'note_create'])
+const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_duplicate', 'note_create', 'task_create', 'task_update'])
 const MANAGE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close'])
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> }

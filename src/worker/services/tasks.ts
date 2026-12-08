@@ -176,6 +176,16 @@ export function bestOf(t: Pick<Task, 'higherIsBetter'>, rows: Scored[]) {
   return [...rows].sort((a, b) => b.createdAt - a.createdAt)[0]!
 }
 
+/** The caller's best real submission for one task and how many they made. */
+export async function myBest(ctx: Ctx, t: Task) {
+  const mine = await ctx.db
+    .select({ status: submissions.status, score: submissions.score, createdAt: submissions.createdAt })
+    .from(submissions)
+    .where(and(eq(submissions.taskId, t.id), eq(submissions.userId, ctx.user.id), eq(submissions.isTrial, false)))
+    .all()
+  return { best: bestOf(t, mine), attempts: mine.length }
+}
+
 // ---------- submissions ----------
 
 const DAY = 86400_000
@@ -223,16 +233,18 @@ export async function submit(ctx: Ctx, taskId: string, o: { name: string; mime: 
   return (await ctx.db.select().from(submissions).where(eq(submissions.id, id)).get())!
 }
 
-export async function listSubmissions(ctx: Ctx, taskId: string, o: { all: boolean; trial?: boolean; limit?: number }) {
+/** Own submissions by default; `all` or another student's `userId` needs a task manager. */
+export async function listSubmissions(ctx: Ctx, taskId: string, o: { all: boolean; userId?: string; trial?: boolean; limit?: number; offset?: number }) {
   const t = await getTask(ctx, taskId)
-  if (o.all) requireAdmin(ctx)
+  const userId = o.all ? undefined : (o.userId ?? ctx.user.id)
+  if (userId !== ctx.user.id) requireAdmin(ctx)
   const where = and(
     eq(submissions.taskId, taskId),
-    o.all ? undefined : eq(submissions.userId, ctx.user.id),
+    userId ? eq(submissions.userId, userId) : undefined,
     o.trial === undefined ? undefined : eq(submissions.isTrial, o.trial),
   )
   const [rows, total] = await Promise.all([
-    ctx.db.select().from(submissions).where(where).orderBy(desc(submissions.createdAt)).limit(o.limit ?? 50).all(),
+    ctx.db.select().from(submissions).where(where).orderBy(desc(submissions.createdAt)).limit(o.limit ?? 50).offset(o.offset ?? 0).all(),
     ctx.db.select({ n: sql<number>`count(*)` }).from(submissions).where(where).get(),
   ])
   // File name and size, so the client can offer the data viewer for tables.

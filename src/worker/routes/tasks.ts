@@ -6,39 +6,38 @@ import { badRequest } from '../lib/errors'
 import { authenticateRunner, claim, jobFile, submitResult } from '../services/grader'
 import { notesMentioning } from '../services/notes'
 import { issuesLinkedToTask } from '../services/issue-tasks'
-import { bestOf, createTask, getTask, leaderboard, listSubmissions, listTasks, submissionLog, submit, taskDto, taskOverview, updateTask } from '../services/tasks'
+import { createTask, getTask, leaderboard, listSubmissions, listTasks, myBest, submissionLog, submit, taskDto, taskOverview, updateTask } from '../services/tasks'
 import { refResolvers, slices } from './home'
-import { and, eq } from 'drizzle-orm'
-import { submissions } from '../db/schema'
 
 export const taskRoutes = new Hono<AppEnv>()
 
 const MB = 1024 * 1024
-const fields = {
-  title: z.string().trim().min(1).max(120),
-  description: z.string().max(100_000).optional(),
-  opensAt: z.number().int().nullable().optional(),
-  dueAt: z.number().int().nullable().optional(),
-  projectId: z.string().nullable().optional(),
-  submitKind: z.enum(['file', 'code']).optional(),
-  accept: z.string().max(200).optional(),
-  maxBytes: z.number().int().min(1024).max(100 * MB).optional(),
-  dailyLimit: z.number().int().min(1).max(1000).optional(),
-  leaderboard: z.boolean().optional(),
-  higherIsBetter: z.boolean().optional(),
-  image: z.string().regex(/^[\w./:-]+$/, 'Docker image name').max(200).optional(),
-  requirements: z.string().max(5000).optional(),
-  timeoutSec: z.number().int().min(10).max(6 * 3600).optional(),
-  memoryMb: z.number().int().min(128).max(16384).optional(),
-  graderFileId: z.string().nullable().optional(),
-  dataFileId: z.string().nullable().optional(),
+/** Task fields, shared with the MCP task tools (descriptions are for AI clients). */
+export const taskFields = {
+  title: z.string().trim().min(1).max(120).describe('Task title'),
+  description: z.string().max(100_000).optional().describe('Markdown; ```mermaid fences render as diagrams'),
+  opensAt: z.number().int().nullable().optional().describe('Unix ms when submissions open; null = right away'),
+  dueAt: z.number().int().nullable().optional().describe('Unix ms deadline; null = no deadline'),
+  projectId: z.string().nullable().optional().describe('Project id (from project_get) to limit the task to its members; null = everyone'),
+  submitKind: z.enum(['file', 'code']).optional().describe('Upload a file, or paste code'),
+  accept: z.string().max(200).optional().describe('Allowed extensions, comma-separated, e.g. ".csv,.py"; empty = any'),
+  maxBytes: z.number().int().min(1024).max(100 * MB).optional().describe('Largest submission in bytes'),
+  dailyLimit: z.number().int().min(1).max(1000).optional().describe('Submissions per student per 24 h'),
+  leaderboard: z.boolean().optional().describe('Show a leaderboard to students'),
+  higherIsBetter: z.boolean().optional().describe('Rank higher scores first'),
+  image: z.string().regex(/^[\w./:-]+$/, 'Docker image name').max(200).optional().describe('Docker image the grader runs in'),
+  requirements: z.string().max(5000).optional().describe('pip requirements installed before grading'),
+  timeoutSec: z.number().int().min(10).max(6 * 3600).optional().describe('Grading time limit in seconds'),
+  memoryMb: z.number().int().min(128).max(16384).optional().describe('Grading memory limit in MB'),
+  graderFileId: z.string().nullable().optional().describe('Id of an uploaded grader script (upload on the website)'),
+  dataFileId: z.string().nullable().optional().describe('Id of an uploaded hidden test-data file'),
 }
 
 taskRoutes.get('/tasks', async (c) => c.json({ items: await listTasks(ctxOf(c)) }))
 
 taskRoutes.post('/tasks', async (c) => {
   const ctx = ctxOf(c)
-  return c.json({ task: taskDto(ctx, await createTask(ctx, await body(c, z.object(fields)))) }, 201)
+  return c.json({ task: taskDto(ctx, await createTask(ctx, await body(c, z.object(taskFields)))) }, 201)
 })
 
 taskRoutes.get('/tasks/:id', async (c) => {
@@ -50,7 +49,7 @@ taskRoutes.get('/tasks/:id', async (c) => {
 
 taskRoutes.patch('/tasks/:id', async (c) => {
   const ctx = ctxOf(c)
-  const partial = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.optional()]))
+  const partial = Object.fromEntries(Object.entries(taskFields).map(([k, v]) => [k, v.optional()]))
   const { version, ...patch } = await body(
     c,
     z.object({ version: z.number().int(), status: z.enum(['draft', 'published', 'archived']).optional(), regradeAll: z.boolean().optional(), ...partial }),
@@ -165,11 +164,6 @@ slices.push({
 
 refResolvers.task = async (ctx, id) => {
   const t = await getTask(ctx, id)
-  const mine = await ctx.db
-    .select({ status: submissions.status, score: submissions.score, createdAt: submissions.createdAt })
-    .from(submissions)
-    .where(and(eq(submissions.taskId, id), eq(submissions.userId, ctx.user.id), eq(submissions.isTrial, false)))
-    .all()
-  const best = bestOf(t, mine)
+  const { best } = await myBest(ctx, t)
   return { title: t.title, href: `/tasks/${id}`, best: best ? { status: best.status, score: best.score } : null }
 }
