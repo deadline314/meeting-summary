@@ -117,6 +117,7 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.accent.amber': 'Amber',
   'settings.accent.rose': 'Rose',
   'settings.accent.slate': 'Slate',
+  'markdown.diagramError': 'This diagram has a syntax error. The reason and the source are below; it redraws once fixed.',
   'settings.preview': 'Preview',
   'settings.thisDevice': 'This device',
   'settings.lastActive': 'Last active {time}',

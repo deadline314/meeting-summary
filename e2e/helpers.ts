@@ -16,6 +16,17 @@ export async function signIn(req: APIRequestContext, who: string, name: string) 
   return (await (await req.get('/api/me')).json()).user as { id: string }
 }
 
+/** Signs in and promotes the user to owner (task authoring needs it). */
+export async function becomeTeacher(page: Page, who: string, name: string) {
+  await page.request.post('/auth/dev', { data: { email: email(who), name } })
+  await page.request.patch('/api/me', { data: { onboarded: true, prefs: { toursSeen: ['notes', 'tasks', 'projects'] } } })
+  const owner = await page.context().browser()!.newContext({ baseURL: 'http://localhost:5174' })
+  await owner.request.post('/auth/dev', { data: { email: 'teacher@example.com', name: '系統老師' } })
+  const id = (await (await page.request.get('/api/me')).json()).user.id
+  await owner.request.patch(`/api/admin/members/${id}`, { data: { role: 'owner' } })
+  await owner.close()
+}
+
 export async function newUserPage(browser: Browser, info: TestInfo, who: string, name: string) {
   const ctx = await browser.newContext({ ...info.project.use, baseURL: 'http://localhost:5174' })
   const page = await ctx.newPage()

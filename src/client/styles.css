@@ -234,6 +234,19 @@
 .prose-md input[type='checkbox'] { accent-color: var(--t-accent); margin-right: 0.4em; }
 .prose-md mark.comment-mark { background: var(--t-highlight); color: inherit; border-radius: 3px; cursor: pointer; }
 .prose-md mark.comment-mark.active { outline: 2px solid var(--t-warning); }
+/* Mermaid diagrams: natural size, scroll sideways inside the box when wider than the page. */
+.prose-md .mermaid-figure { background: var(--t-surface); border: 1px solid var(--t-line); border-radius: 10px; padding: 1em; overflow-x: auto; overscroll-behavior-x: contain; }
+.prose-md .mermaid-figure.fresh { animation: fade-in 200ms ease-out; }
+.mermaid-figure.fresh :is(.node, .cluster, .actor, .note, .labelBox, .edgeLabel, .messageText, .slice, .legend, .task, .section0, .section1) { animation: diagram-pop 240ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.mermaid-figure.fresh .draw { stroke-dasharray: 1; animation: diagram-draw 240ms ease-out both; animation-delay: calc(120ms + var(--i, 0) * 35ms); }
+/* opacity only: Mermaid positions shapes with the transform attribute, which a CSS transform would override */
+@keyframes diagram-pop { from { opacity: 0; } to { opacity: 1; } }
+@keyframes diagram-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.prose-md .mermaid-figure svg { display: block; margin-inline: auto; }
+.prose-md .mermaid-error { border: 1px solid var(--t-danger); background: var(--t-danger-soft); border-radius: 10px; padding: 0.75em 1em; }
+.prose-md .mermaid-error-title { color: var(--t-danger); font-weight: 600; }
+.prose-md .mermaid-error-detail { margin-top: 0.4em; font-family: var(--font-mono); font-size: 0.82em; color: var(--t-fg-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prose-md .mermaid-error pre { margin-top: 0.6em; background: var(--t-surface); }
 
 /* Enter/exit animations for Radix layers (keyed on data-state). */
 @keyframes pop-in { from { opacity: 0; transform: scale(0.96) translateY(4px); } to { opacity: 1; transform: none; } }

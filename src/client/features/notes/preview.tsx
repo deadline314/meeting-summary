@@ -160,6 +160,7 @@ const BlockView = memo(function BlockView({
 
 /** Sanitized HTML whose `<span data-ref>` placeholders become live pills via portals (keeps app context). */
 export function Html({ html, className }: { html: string; className?: string }) {
+  const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [slots, setSlots] = useState<{ el: HTMLElement; type: string; id: string }[]>([])
   useLayoutEffect(() => {
@@ -167,23 +168,31 @@ export function Html({ html, className }: { html: string; className?: string }) 
     if (!el) return
     const found = [...el.querySelectorAll<HTMLElement>('span[data-ref]')].map((s) => ({ el: s, type: s.dataset.ref!, id: s.dataset.id! }))
     setSlots(found)
-    // Fenced code gets syntax colours; the highlighter loads only when a page has code.
-    const blocks = [...el.querySelectorAll<HTMLElement>('pre > code')]
-    if (!blocks.length) return
     let live = true
-    import('../files/highlight').then(({ highlightFence }) => {
-      if (!live) return
-      for (const b of blocks) {
-        if (b.dataset.hl) continue
-        b.innerHTML = highlightFence(b.textContent ?? '', /language-([\w+-]+)/.exec(b.className)?.[1])
-        b.dataset.hl = '1'
-        b.classList.add('hljs')
-      }
-    })
+    let unmount: (() => void) | undefined
+    // ```mermaid blocks become diagrams; Mermaid (large) loads only when a page has one.
+    const diagrams = [...el.querySelectorAll<HTMLElement>('pre > code.language-mermaid')]
+    if (diagrams.length)
+      import('../../lib/mermaid').then(({ mountDiagrams }) => {
+        if (live) unmount = mountDiagrams(el, diagrams, t('markdown.diagramError'))
+      })
+    // Fenced code gets syntax colours; the highlighter loads only when a page has code.
+    const blocks = [...el.querySelectorAll<HTMLElement>('pre > code:not(.language-mermaid)')]
+    if (blocks.length)
+      import('../files/highlight').then(({ highlightFence }) => {
+        if (!live) return
+        for (const b of blocks) {
+          if (b.dataset.hl) continue
+          b.innerHTML = highlightFence(b.textContent ?? '', /language-([\w+-]+)/.exec(b.className)?.[1])
+          b.dataset.hl = '1'
+          b.classList.add('hljs')
+        }
+      })
     return () => {
       live = false
+      unmount?.()
     }
-  }, [html])
+  }, [html, t])
   return (
     <>
       <div ref={ref} className={className} dangerouslySetInnerHTML={{ __html: html }} />

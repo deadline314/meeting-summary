@@ -116,6 +116,7 @@ export const zh = {
   'settings.accent.amber': '琥珀',
   'settings.accent.rose': '玫瑰',
   'settings.accent.slate': '石板',
+  'markdown.diagramError': '圖表語法有誤，下面是錯誤原因與原始內容，修正後會自動畫出。',
   'settings.preview': '預覽',
   'settings.thisDevice': '此裝置',
   'settings.lastActive': '最後使用 {time}',
