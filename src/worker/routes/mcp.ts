@@ -11,6 +11,7 @@ import { createNote, getNote, listNotes, noteMarkdown } from '../services/notes'
 import { access, addMembers, createProject, listProjects, projectDto, setProjectState } from '../services/projects'
 import { directory } from '../services/users'
 import { listSubmissions, listTasks } from '../services/tasks'
+import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
 
 /*
  * Model Context Protocol over Streamable HTTP, stateless: every POST is one JSON-RPC
@@ -143,6 +144,14 @@ const TOOLS: Tool[] = [
     z.object({ title: z.string().min(1).max(120), startsAt: z.number().int().describe('Unix ms'), endsAt: z.number().int().optional(), location: z.string().max(500).optional(), attendeeIds: z.array(z.string()).max(100).optional(), operationId }),
     async (ctx, { operationId: op, ...input }) => idempotent(ctx, op, () => createNote(ctx, input, 'zh')),
   ),
+  tool(
+    'issue_tasks',
+    "Tasks linked to an issue, with the issue owner's (first assignee, else creator) best and latest score, status, rank and score history. Others' details are only shown to admins.",
+    z.object({ ref: z.string() }),
+    async (ctx, a) => issueTaskProgress(ctx, a.ref),
+  ),
+  tool('issue_task_link', "Link a task to an issue so the issue shows the owner's submission progress.", z.object({ ref: z.string(), taskId: z.string() }), async (ctx, a) => linkTask(ctx, a.ref, a.taskId)),
+  tool('issue_task_unlink', 'Remove a task link from an issue.', z.object({ ref: z.string(), taskId: z.string() }), async (ctx, a) => unlinkTask(ctx, a.ref, a.taskId)),
   tool('tasks_list', 'List tasks you can see with your best result.', z.object({}), async (ctx) => (await listTasks(ctx)).map(({ description: _d, ...t }) => t)),
   tool('task_my_submissions', 'Your submissions for a task, with status, score and failure reason.', z.object({ taskId: z.string() }), async (ctx, a) =>
     (await listSubmissions(ctx, a.taskId, { all: false, trial: false })).items.map(({ log: _l, ...s }) => s),

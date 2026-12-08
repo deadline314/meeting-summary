@@ -5,7 +5,8 @@ import { body, ctxOf, parse } from '../context'
 import { badRequest } from '../lib/errors'
 import { authenticateRunner, claim, jobFile, submitResult } from '../services/grader'
 import { notesMentioning } from '../services/notes'
-import { bestOf, createTask, getTask, leaderboard, listSubmissions, listTasks, submit, taskDto, taskOverview, updateTask } from '../services/tasks'
+import { issuesLinkedToTask } from '../services/issue-tasks'
+import { bestOf, createTask, getTask, leaderboard, listSubmissions, listTasks, submissionLog, submit, taskDto, taskOverview, updateTask } from '../services/tasks'
 import { refResolvers, slices } from './home'
 import { and, eq } from 'drizzle-orm'
 import { submissions } from '../db/schema'
@@ -43,7 +44,8 @@ taskRoutes.post('/tasks', async (c) => {
 taskRoutes.get('/tasks/:id', async (c) => {
   const ctx = ctxOf(c)
   const task = await getTask(ctx, c.req.param('id'))
-  return c.json({ task: taskDto(ctx, task), mentionedIn: await notesMentioning(ctx, `#[task:${task.id}]`) })
+  const [mentionedIn, linkedIssues] = await Promise.all([notesMentioning(ctx, `#[task:${task.id}]`), issuesLinkedToTask(ctx, task.id)])
+  return c.json({ task: taskDto(ctx, task), mentionedIn, linkedIssues })
 })
 
 taskRoutes.patch('/tasks/:id', async (c) => {
@@ -72,6 +74,12 @@ taskRoutes.get('/tasks/:id/submissions', async (c) => {
   const q = parse(z.object({ all: z.coerce.boolean().optional(), trial: z.enum(['0', '1']).optional(), limit: z.coerce.number().int().min(1).max(500).default(50) }), c.req.query())
   const r = await listSubmissions(ctxOf(c), c.req.param('id'), { all: !!q.all, trial: q.trial === undefined ? undefined : q.trial === '1', limit: q.limit })
   return c.json({ items: r.items, total: r.total })
+})
+
+/** A piece of a grading log, read backwards from `end` (MS-62). */
+taskRoutes.get('/submissions/:id/log', async (c) => {
+  const q = parse(z.object({ end: z.coerce.number().int().min(0).optional() }), c.req.query())
+  return c.json(await submissionLog(ctxOf(c), c.req.param('id'), q.end))
 })
 
 taskRoutes.get('/tasks/:id/leaderboard', async (c) => {

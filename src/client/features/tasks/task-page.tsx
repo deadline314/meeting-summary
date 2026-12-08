@@ -18,6 +18,7 @@ import { toast, toastError } from '../../ui/toast'
 import { DataViewerDialog, findingsOf } from '../data/data-viewer'
 import { isTable } from '../data/parse'
 import { Html } from '../notes/preview'
+import { IssueStatusIcon } from '../projects/icons'
 import { pending, useResultMessage, useSubmissions, useTask, type Submission, type Task } from './model'
 import { SubmissionBadge } from './status'
 import { TaskSettings } from './task-settings'
@@ -80,10 +81,12 @@ export function TaskPage({ id, tab, onTab }: { id: string; tab?: TaskTab; onTab(
 
 function Overview({ task }: { task: Task }) {
   const { t, fmt } = useI18n()
-  const mentions = useQuery({
-    queryKey: ['task', task.id, 'mentions'],
-    queryFn: async () => (await api<{ mentionedIn: { id: string; title: string; startsAt: number }[] }>(`/api/tasks/${task.id}`)).mentionedIn,
+  const links = useQuery({
+    queryKey: ['task', task.id, 'links'],
+    queryFn: () =>
+      api<{ mentionedIn: { id: string; title: string; startsAt: number }[]; linkedIssues: { ref: string; title: string; status: string; ownerId: string }[] }>(`/api/tasks/${task.id}`),
   })
+  const mentions = { data: links.data?.mentionedIn }
   return (
     <div className="flex flex-col gap-4">
       <Card className="p-5 md:p-7">
@@ -97,6 +100,19 @@ function Overview({ task }: { task: Task }) {
               <FileText className="size-4 text-fg-4" />
               <span className="flex-1 truncate">{n.title}</span>
               <span className="text-xs text-fg-4">{fmt.date(n.startsAt)}</span>
+            </Link>
+          ))}
+        </Card>
+      )}
+      {!!links.data?.linkedIssues.length && (
+        <Card className="p-4">
+          <h2 className="mb-2 text-sm font-semibold">{t('tasks.linkedIssues')}</h2>
+          {links.data.linkedIssues.map((i) => (
+            <Link key={i.ref} to={`/projects/${i.ref.split('-')[0]}/${i.ref}`} className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-surface-2 max-md:min-h-11">
+              <IssueStatusIcon status={i.status} />
+              <span className="font-mono text-xs text-fg-4">{i.ref}</span>
+              <span className="min-w-0 flex-1 truncate">{i.title}</span>
+              <UserAvatar id={i.ownerId} size="xs" />
             </Link>
           ))}
         </Card>
@@ -292,7 +308,7 @@ export function SubmissionCard({ s, n, prev, defaultOpen, showUser }: { s: Submi
 }
 
 /** Grader checks; errors and warnings that point at a row are grouped, counted and clickable. */
-function Details({ details, onOpenRow }: { details: NonNullable<Submission['details']>; onOpenRow?: (row: number) => void }) {
+export function Details({ details, onOpenRow }: { details: NonNullable<Submission['details']>; onOpenRow?: (row: number) => void }) {
   const { t } = useI18n()
   const [all, setAll] = useState(false)
   const level = (d: (typeof details)[number]) => d.level ?? (d.passed ? null : 'error')
@@ -341,7 +357,7 @@ function Details({ details, onOpenRow }: { details: NonNullable<Submission['deta
   )
 }
 
-function Trend({ values, higherIsBetter }: { values: number[]; higherIsBetter: boolean }) {
+export function Trend({ values, higherIsBetter }: { values: number[]; higherIsBetter: boolean }) {
   const w = 320
   const h = 70
   const min = Math.min(...values)

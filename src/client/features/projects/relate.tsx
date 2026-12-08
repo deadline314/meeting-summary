@@ -8,9 +8,10 @@ import { Dialog, confirm } from '../../ui/dialog'
 import { Input } from '../../ui/field'
 import { EmptyState } from '../../ui/misc'
 import { toast, toastError } from '../../ui/toast'
+import { TaskPicker } from './issue-tasks'
 import { invalidateIssues, patchIssue, type IssueRow } from './model'
 
-type Kind = 'parent' | 'blocks' | 'blocked_by' | 'relates' | 'duplicate_of'
+type Kind = 'parent' | 'blocks' | 'blocked_by' | 'relates' | 'duplicate_of' | 'task'
 type Req = { issue: Pick<IssueRow, 'ref' | 'version' | 'title'>; kind: Kind }
 let req: Req | null = null
 const listeners = new Set<() => void>()
@@ -35,7 +36,17 @@ export function RelateHost() {
     },
     () => req,
   )
+  if (r?.kind === 'task') return <LinkTaskDialog r={r} key={r.issue.ref} />
   return r ? <RelateDialog r={r} key={r.issue.ref + r.kind} /> : null
+}
+
+function LinkTaskDialog({ r }: { r: Req }) {
+  const { t } = useI18n()
+  return (
+    <Dialog open onOpenChange={(o) => !o && set(null)} title={`${r.issue.ref} · ${t('pm.rel.task')}`} description={r.issue.title}>
+      <TaskPicker issueRef={r.issue.ref} onDone={() => set(null)} />
+    </Dialog>
+  )
 }
 
 /** Pick the other issue for a relation chosen from the context menu. */

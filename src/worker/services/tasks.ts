@@ -35,9 +35,14 @@ export type TaskInput = {
 }
 
 async function canSee(ctx: Ctx, t: Task) {
+  return seeable(ctx, t, isAdmin(ctx.user) ? [] : await visibleProjectIds(ctx))
+}
+
+/** Same rule as `canSee`, for many tasks at once with the caller's visible project ids. */
+export function seeable(ctx: Pick<Ctx, 'user'>, t: Pick<Task, 'status' | 'projectId'>, visibleProjects: string[]) {
   if (isAdmin(ctx.user)) return true
   if (t.status !== 'published') return false
-  return !t.projectId || (await visibleProjectIds(ctx)).includes(t.projectId)
+  return !t.projectId || visibleProjects.includes(t.projectId)
 }
 
 export async function getTask(ctx: Ctx, id: string) {
@@ -245,16 +250,40 @@ export async function leaderboard(ctx: Ctx, taskId: string, page: { offset: numb
     .from(submissions)
     .where(and(eq(submissions.taskId, taskId), eq(submissions.isTrial, false), eq(submissions.status, 'passed')))
     .all()
+  const ranked = ranking(t, rows)
+  // One page, plus the caller's own row so it can be pinned when it falls outside the page.
+  return { items: ranked.slice(page.offset, page.offset + page.limit), total: ranked.length, mine: ranked.find((r) => r.userId === ctx.user.id) ?? null }
+}
+
+/** Each user's best passed result, best first (ties → earliest), numbered from 1. */
+export function ranking(t: Pick<Task, 'higherIsBetter'>, passed: (Scored & { userId: string })[]) {
   const by = new Map<string, Scored[]>()
-  for (const r of rows) by.set(r.userId, [...(by.get(r.userId) ?? []), r])
+  for (const r of passed) by.set(r.userId, [...(by.get(r.userId) ?? []), r])
   const entries = [...by].map(([userId, list]) => ({ userId, ...bestOf(t, list)!, attempts: list.length }))
   entries.sort((a, b) => {
     const d = (b.score ?? -Infinity) - (a.score ?? -Infinity)
     return (t.higherIsBetter ? d : -d) || a.createdAt - b.createdAt
   })
-  const ranked = entries.map((e, i) => ({ rank: i + 1, ...e }))
-  // One page, plus the caller's own row so it can be pinned when it falls outside the page.
-  return { items: ranked.slice(page.offset, page.offset + page.limit), total: ranked.length, mine: ranked.find((r) => r.userId === ctx.user.id) ?? null }
+  return entries.map((e, i) => ({ rank: i + 1, ...e }))
+}
+
+export const LOG_CHUNK = 8000
+
+/**
+ * One piece of a submission's grading log, ending at character `end` (default: the end), so a long
+ * log is read a piece at a time instead of whole. Only the submitter and admins may read it.
+ */
+export async function submissionLog(ctx: Ctx, id: string, end?: number) {
+  const s = await ctx.db.select({ userId: submissions.userId, total: sql<number>`coalesce(length(${submissions.log}), 0)` }).from(submissions).where(eq(submissions.id, id)).get()
+  if (!s || (s.userId !== ctx.user.id && !isAdmin(ctx.user))) throw notFound()
+  const stop = Math.min(end ?? s.total, s.total)
+  const start = Math.max(0, stop - LOG_CHUNK)
+  const row = await ctx.db
+    .select({ text: sql<string>`coalesce(substr(${submissions.log}, ${start + 1}, ${stop - start}), '')` })
+    .from(submissions)
+    .where(eq(submissions.id, id))
+    .get()
+  return { text: row?.text ?? '', start, end: stop, total: s.total }
 }
 
 /** Admin overview: per-student best, failure reasons, who hasn't submitted. */

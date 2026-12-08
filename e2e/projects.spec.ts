@@ -76,7 +76,7 @@ test('projects: create, members, issues, list, board, detail', async ({ page, br
   await page.getByLabel('新增子議題，按 Enter 建立').fill('清理標註錯誤')
   await page.keyboard.press('Enter')
   await expect(page.getByText('清理標註錯誤')).toBeVisible()
-  await page.getByRole('button', { name: '建立關聯' }).click()
+  await page.getByRole('button', { name: '關聯／任務' }).click()
   await page.getByLabel('建立關聯').selectOption('blocks')
   await page.getByLabel('輸入議題編號或標題').fill('實驗報告')
   await page.getByRole('button', { name: /撰寫實驗報告/ }).click()

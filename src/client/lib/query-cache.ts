@@ -6,7 +6,7 @@ import { dehydrate, hydrate, type QueryClient } from '@tanstack/react-query'
 // discarded after a new deploy (data shapes may change) or after a few days.
 
 /** Query families worth keeping: project management and the lists around it. */
-const KEEP = new Set(['projects', 'project', 'labels', 'counts', 'issues', 'issue', 'users', 'notes', 'saved-views'])
+const KEEP = new Set(['projects', 'project', 'labels', 'counts', 'issues', 'issue', 'users', 'notes', 'saved-views', 'issue-tasks'])
 const MAX_AGE = 3 * 86400_000
 const BUILD = import.meta.env.VITE_BUILD_ID ?? 'dev'
 const KEY = 'queries'

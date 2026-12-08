@@ -51,6 +51,7 @@ import {
   visibleProjectIds,
 } from '../services/projects'
 import { deleteTemplate, listTemplates, saveTemplate } from '../services/issue-templates'
+import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
 import { refResolvers, slices } from './home'
 
 export const projectRoutes = new Hono<AppEnv>()
@@ -314,6 +315,14 @@ projectRoutes.delete('/issues/:ref/relations', async (c) => {
   await removeRelation(ctxOf(c), c.req.param('ref'), input.type, input.target)
   return c.json({ ok: true })
 })
+
+// Tasks the issue tracks, with its owner's submission progress (MS-62).
+projectRoutes.get('/issues/:ref/tasks', async (c) => c.json(await issueTaskProgress(ctxOf(c), c.req.param('ref'))))
+projectRoutes.post('/issues/:ref/tasks', async (c) => {
+  const { taskId } = await body(c, z.object({ taskId: z.string().min(1).max(64) }))
+  return c.json(await linkTask(ctxOf(c), c.req.param('ref'), taskId))
+})
+projectRoutes.delete('/issues/:ref/tasks/:taskId', async (c) => c.json(await unlinkTask(ctxOf(c), c.req.param('ref'), c.req.param('taskId'))))
 
 projectRoutes.get('/issues/:ref/timeline', async (c) => {
   const q = parse(

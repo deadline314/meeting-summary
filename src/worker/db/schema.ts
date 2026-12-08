@@ -429,3 +429,15 @@ export const issueTemplates = sqliteTable(
   },
   (t) => [index('issue_templates_owner').on(t.ownerId), index('issue_templates_project').on(t.projectId)],
 )
+
+/** Tasks an issue tracks: the issue page shows the assignee's (else creator's) submissions to each (MS-62). */
+export const issueTasks = sqliteTable(
+  'issue_tasks',
+  {
+    issueId: text('issue_id').notNull(),
+    taskId: text('task_id').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: ts('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.issueId, t.taskId] }), index('issue_tasks_task').on(t.taskId)],
+)

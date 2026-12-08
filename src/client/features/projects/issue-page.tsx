@@ -28,6 +28,7 @@ import { Html } from '../notes/preview'
 import { markEntityRead, useUnreadIssues } from '../../app/notifications'
 import { openDuplicate } from './duplicate-issue'
 import { offerCloseDuplicate } from './relate'
+import { IssueTasks, TaskPicker, issueTasksKey } from './issue-tasks'
 import { StaleBadge } from './issue-views'
 import { IssueStatusIcon, PriorityIcon } from './icons'
 import { canWrite, confirmBlocked, invalidateIssues, isDone, readNav, rememberLast, useLabels, useProject, type IssuePatch, type IssueRow, type ProjectDetail, type Status } from './model'
@@ -122,6 +123,7 @@ function IssueView({ d, projectKey, issueRef }: { d: Detail; projectKey: string;
     try {
       const r = await api<{ issue: IssueRow }>(`/api/issues/${i.ref}`, { method: 'PATCH', body: { version: i.version, ...patch } })
       setBase(r.issue.version)
+      if (patch.assigneeIds) qc.invalidateQueries({ queryKey: issueTasksKey(i.ref) })
       qc.setQueryData<Detail>(['issue', i.ref], (old) => (old ? { ...old, issue: { ...old.issue, version: r.issue.version, updatedAt: r.issue.updatedAt } } : old))
       invalidateIssues()
     } catch (err) {
@@ -469,6 +471,7 @@ function IssueBody({ d, editable }: { d: Detail; editable: boolean }) {
 
       <SubIssues d={d} editable={editable} adding={addingSub} setAdding={setAddingSub} />
       <Relations d={d} editable={editable} adding={addingRel} setAdding={setAddingRel} />
+      <IssueTasks issueRef={i.ref} editable={editable} />
 
       {editable && (!addingSub || !addingRel) && (
         <div className="flex flex-wrap gap-1">
@@ -479,7 +482,7 @@ function IssueBody({ d, editable }: { d: Detail; editable: boolean }) {
           )}
           {!addingRel && (
             <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setAddingRel(true)}>
-              {t('pm.relation')}
+              {t('issue.link')}
             </Button>
           )}
         </div>
@@ -592,7 +595,7 @@ function RefLinks({ items }: { items: { ref: string; title: string }[] }) {
 function Relations({ d, editable, adding, setAdding }: { d: Detail; editable: boolean; adding: boolean; setAdding(v: boolean): void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
-  const [type, setType] = useState<'blocks' | 'blocked_by' | 'relates' | 'duplicate_of'>('relates')
+  const [type, setType] = useState<'blocks' | 'blocked_by' | 'relates' | 'duplicate_of' | 'task'>('relates')
   const [q, setQ] = useState('')
   const search = useQuery({
     queryKey: ['search', q],
@@ -632,12 +635,15 @@ function Relations({ d, editable, adding, setAdding }: { d: Detail; editable: bo
       {editable && adding && (
         <div className="relative mt-1 flex flex-wrap items-center gap-2">
           <select value={type} onChange={(e) => setType(e.target.value as typeof type)} aria-label={t('pm.relation')} className="h-8 rounded-lg border border-line bg-surface px-2 text-[13px]">
-            {(['relates', 'blocks', 'blocked_by', 'duplicate_of'] as const).map((x) => (
+            {(['relates', 'blocks', 'blocked_by', 'duplicate_of', 'task'] as const).map((x) => (
               <option key={x} value={x}>
                 {t(`pm.rel.${x}` as MsgKey)}
               </option>
             ))}
           </select>
+          {type === 'task' ? (
+            <TaskPicker issueRef={d.issue.ref} onDone={() => setAdding(false)} />
+          ) : (
           <div className="relative min-w-48 flex-1">
             <Link2 className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-4" />
             <input
@@ -674,6 +680,7 @@ function Relations({ d, editable, adding, setAdding }: { d: Detail; editable: bo
               </div>
             )}
           </div>
+          )}
         </div>
       )}
     </section>
@@ -951,6 +958,8 @@ function useChangeText() {
     if (c.action === 'restored') return t('change.restored')
     if (c.action === 'referenced') return t('change.referenced')
     if (c.action === 'related') return t('change.related', { type: t(`pm.rel.${c.data.type as 'relates'}` as MsgKey), target: String(c.data.target ?? '') })
+    if (c.action === 'task_linked') return t('change.task_linked', { title: String(c.data.title ?? '') })
+    if (c.action === 'task_unlinked') return t('change.task_unlinked', { title: String(c.data.title ?? '') })
     if (c.action === 'unrelated') return t('change.unrelated', { type: t(`pm.rel.${c.data.type as 'relates'}` as MsgKey), target: String(c.data.target ?? '') })
     const f = String(c.data.field ?? '')
     const v = (x: unknown) =>

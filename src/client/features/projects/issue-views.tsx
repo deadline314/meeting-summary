@@ -714,7 +714,7 @@ function IssueContextMenu({ issue, children }: { issue: IssueRow; children: Reac
                 </CM.SubTrigger>
                 <CM.Portal>
                   <CM.SubContent data-layer data-sheet collisionPadding={8} className={panel}>
-                    {(['parent', 'blocks', 'blocked_by', 'relates', 'duplicate_of'] as const).map((k) => (
+                    {(['parent', 'blocks', 'blocked_by', 'relates', 'duplicate_of', 'task'] as const).map((k) => (
                       <CM.Item key={k} className={item} onSelect={() => openRelate({ issue, kind: k })}>
                         {t(k === 'parent' ? 'pm.rel.setParent' : (`pm.rel.${k}` as MsgKey))}…
                       </CM.Item>
