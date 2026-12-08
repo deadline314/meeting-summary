@@ -12,3 +12,6 @@ examples/**/*.csv
 examples/**/*.xlsx
 examples/**/bad/
 e2e-progress.log
+
+# Personal files (teacher calls, documents) kept only on this machine
+private/
