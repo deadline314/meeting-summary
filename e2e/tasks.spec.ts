@@ -65,6 +65,9 @@ test('tasks: author, trial, publish, submit, grade, leaderboard', async ({ page,
   await waitResult(s.page, 2)
   await expect(s.page.getByText('全部通過').first()).toBeVisible()
   await shot(s.page, info, 'MS-24', 'history')
+  await expect(s.page.getByRole('img', { name: '分數趨勢' })).toBeVisible()
+  await s.page.getByRole('img', { name: '分數趨勢' }).scrollIntoViewIfNeeded()
+  await shot(s.page, info, 'MS-64', 'trend')
 
   // An infinite loop hits the time limit.
   if (!mobile) {

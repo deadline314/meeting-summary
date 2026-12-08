@@ -6,7 +6,7 @@ import { dehydrate, hydrate, type QueryClient } from '@tanstack/react-query'
 // discarded after a new deploy (data shapes may change) or after a few days.
 
 /** Query families worth keeping: project management and the lists around it. */
-const KEEP = new Set(['projects', 'project', 'labels', 'counts', 'issues', 'issue', 'users', 'notes', 'saved-views', 'issue-tasks'])
+const KEEP = new Set(['projects', 'project', 'labels', 'counts', 'issues', 'issue', 'users', 'notes', 'saved-views', 'issue-tasks', 'me'])
 const MAX_AGE = 3 * 86400_000
 const BUILD = import.meta.env.VITE_BUILD_ID ?? 'dev'
 const KEY = 'queries'
@@ -39,6 +39,13 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 }
 
 export const clearQueryCache = () => run('readwrite', (s) => s.clear())
+
+/** Who was signed in when the cache was last saved (same build, not expired): lets the app open offline. */
+export async function savedUser<T>(): Promise<T | undefined> {
+  const saved = await run<Saved>('readonly', (s) => s.get(KEY))
+  if (!saved || saved.build !== BUILD || Date.now() - saved.at > MAX_AGE) return undefined
+  return saved.state.queries.find((q) => q.queryKey[0] === 'me')?.state.data as T | undefined
+}
 
 /** Puts the last saved state back, if it belongs to this user and this build. */
 export async function restoreQueryCache(client: QueryClient, userId: string) {

@@ -9,6 +9,7 @@ import { compressImage, fileUrl, uploadFile, type Uploaded } from '../../lib/upl
 import { download, fetchBytes, makeZip, uniqueName } from '../../lib/zip'
 import { Button, IconButton } from '../../ui/button'
 import { ContextMenu, CtxItem, CtxLabel, CtxSeparator, copyText, siteLink } from '../../ui/context-menu'
+import { Bar } from '../../ui/chart'
 import { cx } from '../../ui/cx'
 import { confirm } from '../../ui/dialog'
 import { Input } from '../../ui/field'
@@ -131,7 +132,7 @@ export function FilesPanel({
                 <IconButton label={t('files.cancel')} icon={<X />} size="sm" onClick={() => p.abort.abort()} />
               </div>
               <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface-3">
-                <motion.div className="h-full bg-accent" animate={{ width: `${p.pct}%` }} />
+                <Bar className="bg-accent" value={p.pct / 100} />
               </div>
             </motion.li>
           ))}

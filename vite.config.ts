@@ -13,7 +13,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     // E2E runs use their own throwaway local state so screenshots are deterministic.
-    cloudflare({ persistState: process.env.E2E ? { path: '.wrangler/e2e' } : true }),
+    // The PWA checks run a production build next to the dev server, on a database of their own.
+    cloudflare({ persistState: process.env.E2E ? { path: process.env.E2E_STATE ?? '.wrangler/e2e' } : true }),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
@@ -23,18 +24,20 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/(api|auth|ws|mcp|files)\//],
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // Diagram code (~3 MB) is fetched only by pages that draw one, then kept for offline use.
-        globIgnores: ['assets/diagram/**'],
+        // Store screenshots and iOS launch images are read by the OS, never by the page.
+        globIgnores: ['assets/diagram/**', 'screenshots/**', 'splash/**'],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/assets/diagram/'),
             handler: 'CacheFirst',
             options: { cacheName: 'diagram', expiration: { maxEntries: 150, maxAgeSeconds: 30 * 86400 } },
           },
+          // API answers are never stored here: the signed-in person's data lives only in the
+          // per-user query cache (cleared on sign-out). Server pages opened offline get offline.html.
           {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth'),
-            handler: 'NetworkFirst',
-            method: 'GET',
-            options: { cacheName: 'api', networkTimeoutSeconds: 4, expiration: { maxEntries: 200, maxAgeSeconds: 7 * 86400 } },
+            urlPattern: ({ request, url }) => request.mode === 'navigate' && /^\/(api|auth|files)\//.test(url.pathname),
+            handler: 'NetworkOnly',
+            options: { precacheFallback: { fallbackURL: '/offline.html' } },
           },
         ],
       },

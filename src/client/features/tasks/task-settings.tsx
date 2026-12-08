@@ -6,6 +6,7 @@ import { useI18n } from '../../lib/i18n'
 import { renderMarkdown } from '../../lib/markdown'
 import { compressImage, uploadFile } from '../../lib/upload'
 import { Button } from '../../ui/button'
+import { Bar } from '../../ui/chart'
 import { cx } from '../../ui/cx'
 import { confirm } from '../../ui/dialog'
 import { Field, Input, Select, Textarea } from '../../ui/field'
@@ -231,7 +232,7 @@ function FileSlot({ label, hint, taskId, fileId, accept, onChange }: { label: st
           )}
           {pct !== null && (
             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
-              <div className="h-full bg-accent transition-[width]" style={{ width: `${pct}%` }} />
+              <Bar className="bg-accent" value={pct / 100} />
             </div>
           )}
         </div>

@@ -31,6 +31,8 @@ export function TasksPage() {
     }
   }
   useActions(admin ? [{ id: 'tasks-new', label: 'tasks.new', keys: 'c', icon: <Plus />, group: 'group.create', run: create }] : [])
+  // A failed load is not an empty list (offline shows the offline screen).
+  if (q.isError && !q.data) throw q.error
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-8">
       <PageHeader

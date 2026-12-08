@@ -1,17 +1,34 @@
 {
+  "id": "/",
   "name": "Lab Notes 實驗室筆記",
   "short_name": "Lab Notes",
-  "description": "Meeting notes, tasks and projects for the lab",
+  "description": "實驗室的會議紀錄、任務評測與專案管理 · Meeting notes, graded tasks and projects for the lab",
+  "lang": "zh-Hant",
+  "dir": "ltr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#f8f8fc",
-  "theme_color": "#5b4be8",
+  "background_color": "#f9f9fc",
+  "theme_color": "#f9f9fc",
+  "categories": ["education", "productivity"],
+  "prefer_related_applications": false,
   "icons": [
+    { "src": "/icons/icon-96.png", "sizes": "96x96", "type": "image/png" },
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "新會議紀錄", "short_name": "新紀錄", "description": "New meeting note", "url": "/notes?create=true", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] },
+    { "name": "任務", "short_name": "任務", "description": "Tasks", "url": "/tasks", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] },
+    { "name": "專案", "short_name": "專案", "description": "Projects", "url": "/projects", "icons": [{ "src": "/icons/icon-96.png", "sizes": "96x96" }] }
+  ],
+  "screenshots": [
+    { "src": "/screenshots/desktop.png", "sizes": "1440x900", "type": "image/png", "form_factor": "wide", "label": "專案統計" },
+    { "src": "/screenshots/mobile.png", "sizes": "1024x2216", "type": "image/png", "form_factor": "narrow", "label": "專案統計（手機）" }
   ]
 }

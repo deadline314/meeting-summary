@@ -1,6 +1,7 @@
-import { Loader2 } from 'lucide-react'
+import { Loader2, WifiOff } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import { isMac } from '../lib/hooks'
+import { isMac, useOnline } from '../lib/hooks'
+import { useT } from '../lib/i18n'
 import { cx } from './cx'
 
 export function Kbd({ keys, inverted }: { keys: string; inverted?: boolean }) {
@@ -33,6 +34,17 @@ export const Spinner = ({ className }: { className?: string }) => (
 )
 
 export function Skeleton({ className }: { className?: string }) {
+  const t = useT()
+  // Offline, a placeholder would shimmer forever: queries wait for the connection instead.
+  if (!useOnline())
+    return (
+      <div aria-hidden className={cx('skeleton-offline rounded-lg bg-surface-2', className)}>
+        <span className="items-center gap-1.5 text-xs text-fg-4">
+          <WifiOff className="size-3.5" />
+          {t('pwa.offline.waiting')}
+        </span>
+      </div>
+    )
   return (
     <div
       aria-hidden

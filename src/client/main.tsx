@@ -3,7 +3,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { MotionConfig } from 'motion/react'
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { UpdatePrompt } from './app/pwa'
+import { PwaPrompts } from './app/pwa'
 import { makeRouter } from './app/router'
 import { installKeyboard } from './lib/actions'
 import { queryClient } from './lib/api'
@@ -30,7 +30,7 @@ function App() {
               <RouterProvider router={router} />
               <ConfirmHost />
               <Toaster />
-              <UpdatePrompt />
+              <PwaPrompts />
             </TooltipProvider>
           </MotionConfig>
         </I18nProvider>

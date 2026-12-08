@@ -198,23 +198,23 @@ export function IssueTimeline({ scope, filters }: { scope: { key?: string }; fil
           {/* Grid, today and target-date lines span every row. */}
           <div className="pointer-events-none absolute top-9 bottom-0" style={{ left: label, width }}>
             {marks.map((m) => (
-              <span key={m} className="absolute top-0 bottom-0 border-l border-line/50" style={{ left: x(m) }} />
+              <span key={m} className="anim-fade absolute top-0 bottom-0 border-l border-line/50" style={{ left: x(m) }} />
             ))}
             {d.projects
               .filter((p) => p.targetDate)
               .map((p) => {
                 const late = p.targetDate! < now && open.has(p.key)
                 return (
-                  <span key={p.key} className={cx('absolute top-0 bottom-0 border-l-2 border-dashed', late ? 'border-danger' : 'border-accent/60')} style={{ left: x(p.targetDate!) }}>
+                  <span key={p.key} className={cx('anim-line absolute top-0 bottom-0 border-l-2 border-dashed', late ? 'border-danger' : 'border-accent/60')} style={{ left: x(p.targetDate!), animationDelay: '200ms' }}>
                     <span className={cx('absolute top-1 left-1 rounded px-1 text-[10px] font-semibold whitespace-nowrap', late ? 'bg-danger-soft text-danger' : 'bg-accent-soft text-accent-text')}>
                       {scope.key ? t('tl.target') : p.key} {fmt.day(p.targetDate!)}
                     </span>
                   </span>
                 )
               })}
-            <span className="absolute top-0 bottom-0 w-0.5 bg-accent" style={{ left: x(now) }} aria-label={t('tl.today')} />
+            <span className="anim-line absolute top-0 bottom-0 w-0.5 bg-accent" style={{ left: x(now), animationDelay: '120ms' }} aria-label={t('tl.today')} />
           </div>
-          {d.items.map((r) => (
+          {d.items.map((r, row) => (
             <div key={r.ref} className="flex border-b border-line/60" style={{ height: ROW }}>
               <Link
                 to={`/projects/${r.projectKey}/${r.ref}`}
@@ -232,8 +232,8 @@ export function IssueTimeline({ scope, filters }: { scope: { key?: string }; fil
                   return (
                     <span
                       key={i}
-                      className={cx('absolute top-2.5 h-4 rounded-[5px] transition-[left,width] duration-200 motion-reduce:transition-none', BAR[s.status])}
-                      style={{ left, width: w }}
+                      className={cx('anim-bar absolute top-2.5 h-4 rounded-[5px] transition-[left,width,filter] duration-200 hover:brightness-110 motion-reduce:transition-none', BAR[s.status])}
+                      style={{ left, width: w, animationDelay: `${Math.min(row, 16) * 25 + i * 40}ms` }}
                       onMouseMove={(e) => setHover({ x: e.clientX, y: e.clientY, seg: s })}
                       onClick={(e) => setHover({ x: e.clientX, y: e.clientY, seg: s })}
                     />
@@ -252,7 +252,7 @@ export function IssueTimeline({ scope, filters }: { scope: { key?: string }; fil
         </div>
       </div>
       {hover && (
-        <div className="pointer-events-none fixed z-[70] rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-card" style={{ left: hover.x + 12, top: hover.y + 12 }}>
+        <div key={`${hover.seg.from}-${hover.seg.status}`} className="anim-tip pointer-events-none fixed z-[70] rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-card" style={{ left: hover.x + 12, top: hover.y + 12 }}>
           <div className="flex items-center gap-1.5 font-medium">
             <IssueStatusIcon status={hover.seg.status} className="size-3.5" />
             {t(`status.${hover.seg.status}` as MsgKey)} · {dur(hover.seg)}

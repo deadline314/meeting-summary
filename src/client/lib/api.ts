@@ -38,7 +38,8 @@ export async function api<T>(path: string, o: Opts = {}): Promise<T> {
       })
     } catch (err) {
       if (o.signal?.aborted) throw err
-      if (idempotent && attempt < 3) {
+      // Offline: fail at once so the page can show its offline state instead of a long wait.
+      if (idempotent && attempt < 3 && navigator.onLine) {
         await sleep(300 * 2 ** attempt)
         continue
       }
@@ -67,7 +68,7 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30_000,
-      retry: (n, err) => !(err instanceof ApiError && err.status >= 400 && err.status < 500) && n < 2,
+      retry: (n, err) => navigator.onLine && !(err instanceof ApiError && err.status >= 400 && err.status < 500) && n < 2,
       refetchOnWindowFocus: true,
     },
   },

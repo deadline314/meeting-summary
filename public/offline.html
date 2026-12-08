@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Lab Notes</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <style>
+      /* Shown by the service worker when a server page (download, sign-in) is opened offline. */
+      :root { --bg: oklch(0.985 0.004 268); --card: oklch(1 0 0); --fg: oklch(0.22 0.02 268); --fg3: oklch(0.47 0.015 268); --line: oklch(0.9 0.008 268); --accent: oklch(0.53 0.19 268); --on: oklch(1 0 0); }
+      @media (prefers-color-scheme: dark) { :root { --bg: oklch(0.17 0.012 268); --card: oklch(0.205 0.014 268); --fg: oklch(0.96 0.005 268); --fg3: oklch(0.74 0.012 268); --line: oklch(0.3 0.016 268); --accent: oklch(0.62 0.19 268); --on: oklch(0.17 0.012 268); } }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); background: var(--bg); color: var(--fg); font: 15px/1.6 system-ui, -apple-system, 'Noto Sans TC', sans-serif; }
+      main { width: 100%; max-width: 360px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 32px 24px; animation: rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+      img { width: 56px; height: 56px; }
+      h1 { font-size: 17px; margin: 16px 0 4px; }
+      p { margin: 0 0 20px; color: var(--fg3); font-size: 14px; }
+      button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
+      @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+      @media (prefers-reduced-motion: reduce) { main { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icon.svg" alt="" />
+      <h1 id="t">目前離線</h1>
+      <p id="h">這個頁面需要網路。恢復連線後會自動重新載入。</p>
+      <button id="b" type="button" onclick="location.reload()">重新整理</button>
+    </main>
+    <script>
+      if (!/^zh/i.test(navigator.language)) {
+        document.documentElement.lang = 'en'
+        document.getElementById('t').textContent = "You're offline"
+        document.getElementById('h').textContent = 'This page needs a connection. It reloads by itself once you are back online.'
+        document.getElementById('b').textContent = 'Reload'
+      }
+      addEventListener('online', function () { location.reload() })
+    </script>
+  </body>
+</html>

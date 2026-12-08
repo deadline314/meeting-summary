@@ -8,6 +8,7 @@ import { fileUrl } from '../../lib/upload'
 import { Button, IconButton } from '../../ui/button'
 import { copyText } from '../../ui/context-menu'
 import { Dialog } from '../../ui/dialog'
+import { Bar } from '../../ui/chart'
 import { cx } from '../../ui/cx'
 import { Input, Select } from '../../ui/field'
 import { Badge, EmptyState, Skeleton } from '../../ui/misc'
@@ -169,7 +170,7 @@ function ColumnsOverview({ sheet, profiles, findings }: { sheet: Sheet; profiles
                 <td className="px-3 py-2 whitespace-nowrap">
                   <div className="flex items-center gap-2">
                     <div className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-3">
-                      <div className="h-full bg-accent" style={{ width: `${(p.filled / n) * 100}%` }} />
+                      <Bar className="bg-accent" value={p.filled / n} />
                     </div>
                     <span className="text-fg-3">
                       {fmt.number(p.filled)}

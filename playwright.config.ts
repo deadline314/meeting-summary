@@ -12,11 +12,17 @@ export default defineConfig({
   workers: 4,
   reporter: process.env.CI ? [['list']] : [['./e2e/progress-reporter.ts']],
   use: { baseURL: 'http://localhost:5174', trace: 'retain-on-failure', locale: 'zh-TW' },
-  webServer: { command: 'node scripts/e2e-server.mjs', url: 'http://localhost:5174/api/health', reuseExistingServer: false, timeout: 180_000 },
+  webServer: [
+    { command: 'node scripts/e2e-server.mjs', url: 'http://localhost:5174/api/health', reuseExistingServer: false, timeout: 180_000 },
+    // Production build with the service worker, for pwa.spec.ts.
+    { command: 'node scripts/e2e-preview.mjs', url: 'http://localhost:5175/api/health', reuseExistingServer: false, timeout: 360_000 },
+  ],
   projects: [
-    { name: 'desktop-light', use: { ...desktop, colorScheme: 'light' } },
-    { name: 'desktop-dark', use: { ...desktop, colorScheme: 'dark' } },
-    { name: 'mobile-light', use: { ...mobile, colorScheme: 'light' } },
-    { name: 'mobile-dark', use: { ...mobile, colorScheme: 'dark' } },
+    { name: 'desktop-light', testIgnore: /pwa-update/, use: { ...desktop, colorScheme: 'light' } },
+    { name: 'desktop-dark', testIgnore: /pwa-update/, use: { ...desktop, colorScheme: 'dark' } },
+    { name: 'mobile-light', testIgnore: /pwa-update/, use: { ...mobile, colorScheme: 'light' } },
+    { name: 'mobile-dark', testIgnore: /pwa-update/, use: { ...mobile, colorScheme: 'dark' } },
+    // Changes the shared production build's worker script, so it runs alone at the end.
+    { name: 'pwa-update', testMatch: /pwa-update\.spec\.ts/, dependencies: ['desktop-light', 'desktop-dark', 'mobile-light', 'mobile-dark'], use: { ...desktop, colorScheme: 'light' } },
   ],
 })

@@ -34,9 +34,9 @@ export async function newUserPage(browser: Browser, info: TestInfo, who: string,
   return { page, user, ctx }
 }
 
-/** Screenshot for the ticket: images/MS-<n>-<name>-<project>.png. Animations are settled first. */
+/** Screenshot for the ticket: images/MS-<n>-<name>-<project>.png. Animations (and rolling numbers) are settled first. */
 export async function shot(page: Page, info: TestInfo, ticket: string, name: string) {
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(900)
   await page.screenshot({ path: `pm/meeting-summary/images/${ticket}-${name}-${info.project.name}.png`, animations: 'disabled' })
 }
 

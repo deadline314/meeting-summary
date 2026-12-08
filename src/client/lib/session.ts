@@ -1,7 +1,7 @@
 import { queryOptions, useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import type { DirectoryUser, UserDto } from '@shared/types'
 import { ApiError, api, queryClient } from './api'
-import { clearQueryCache, persistQueryCache, restoreQueryCache, stopPersisting } from './query-cache'
+import { clearQueryCache, persistQueryCache, restoreQueryCache, savedUser, stopPersisting } from './query-cache'
 
 export const meQuery = queryOptions({
   queryKey: ['me'],
@@ -16,6 +16,15 @@ export const meQuery = queryOptions({
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         stopPersisting()
         return null
+      }
+      // Opened offline: the person last signed in on this device keeps reading what was saved.
+      if (err instanceof ApiError && err.code === 'network') {
+        const user = await savedUser<UserDto>()
+        if (user) {
+          await restoreQueryCache(queryClient, user.id)
+          persistQueryCache(queryClient, user.id)
+          return user
+        }
       }
       throw err
     }

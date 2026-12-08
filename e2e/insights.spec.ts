@@ -40,6 +40,8 @@ function backdate(key: string) {
   const dir = '.wrangler/e2e/v3/d1/miniflare-D1DatabaseObject'
   const file = readdirSync(dir).find((f) => f.endsWith('.sqlite') && !f.startsWith('metadata'))!
   const db = new DatabaseSync(`${dir}/${file}`)
+  // Another worker (motion.spec) may be backdating its own project at the same moment.
+  db.exec('PRAGMA busy_timeout = 5000')
   const D = 86400_000
   const now = Date.now()
   const pid = (db.prepare('select id from projects where key = ?').get(key) as { id: string }).id
@@ -93,6 +95,7 @@ test('insights: duplicate, timeline, stats, stale, saved views', async ({ page }
     await expect(page.getByText(/^進行中 · /)).toBeVisible()
   }
   await shot(page, info, 'MS-32', 'timeline')
+  await shot(page, info, 'MS-64', 'timeline')
   await page.goto('/projects/timeline')
   await expect(page.locator('main a', { hasText: '論文版' }).first()).toBeVisible()
   await shot(page, info, 'MS-32', 'overview')

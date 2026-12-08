@@ -1,17 +1,18 @@
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, BarChart3, CalendarClock, ChevronDown, Code2, Download, FileUp, ListChecks, Settings2, Table2, Trophy, Upload, Users, XCircle, CheckCircle2, FileText, Paperclip } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { api } from '../../lib/api'
 import { useNow } from '../../lib/hooks'
-import { useI18n } from '../../lib/i18n'
+import { useI18n, useT } from '../../lib/i18n'
 import { renderMarkdown } from '../../lib/markdown'
 import { useMe } from '../../lib/session'
 import { fileUrl } from '../../lib/upload'
 import { UserAvatar, UserName } from '../../ui/avatar'
 import { Button } from '../../ui/button'
 import { cx } from '../../ui/cx'
+import { Bar, CountUp } from '../../ui/chart'
 import { Badge, Card, EmptyState, Skeleton } from '../../ui/misc'
 import { Segmented, TabBar } from '../../ui/tabs'
 import { toast, toastError } from '../../ui/toast'
@@ -379,6 +380,9 @@ export function Details({ details, onOpenRow }: { details: NonNullable<Submissio
 }
 
 export function Trend({ values, higherIsBetter }: { values: number[]; higherIsBetter: boolean }) {
+  const t = useT()
+  const reduce = useReducedMotion()
+  const [hover, setHover] = useState<number | null>(null)
   const w = 320
   const h = 70
   const min = Math.min(...values)
@@ -386,25 +390,83 @@ export function Trend({ values, higherIsBetter }: { values: number[]; higherIsBe
   const span = max - min || 1
   const pts = values.map((v, i) => [(i / Math.max(values.length - 1, 1)) * (w - 12) + 6, h - 8 - ((v - min) / span) * (h - 16)] as const)
   const best = higherIsBetter ? max : min
+  const line = pts.map((p) => p.join(',')).join(' ')
+  // Line draws first, the area fades in under it, then each point pops in order; the best one keeps a soft pulse.
+  // Reduced motion: everything is simply there, nothing pulses.
+  const draw = 0.6
+  const step = Math.min(0.05, draw / Math.max(values.length, 1))
+  const hp = hover === null ? null : pts[hover]
+  const label = hover === null ? '' : `${t('chart.attempt', { n: hover + 1 })} · ${values[hover]}`
+  const tipW = label.length * 6.2 + 14
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="h-20 w-full" role="img" aria-label="trend">
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-20 w-full overflow-visible" role="img" aria-label={t('tasks.trend')} onPointerLeave={() => setHover(null)}>
+      <motion.polygon
+        points={`${pts[0]![0]},${h} ${line} ${pts.at(-1)![0]},${h}`}
+        fill="var(--t-accent-soft)"
+        initial={reduce ? false : { opacity: 0 }}
+        animate={{ opacity: 0.7 }}
+        transition={{ duration: 0.4, delay: draw * 0.5 }}
+      />
+      {hp && <line x1={hp[0]} x2={hp[0]} y1={0} y2={h} stroke="var(--t-line-strong)" strokeDasharray="3 3" className="anim-fade" />}
       <motion.polyline
-        points={pts.map((p) => p.join(',')).join(' ')}
+        key={values.length}
+        points={line}
         fill="none"
         stroke="var(--t-accent)"
         strokeWidth="2.5"
         strokeLinejoin="round"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        initial={reduce ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.6 }}
+        transition={{ duration: draw, ease: 'easeOut' }}
       />
-      {pts.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={values[i] === best ? 4.5 : 3} fill={values[i] === best ? 'var(--t-success)' : 'var(--t-surface)'} stroke="var(--t-accent)" strokeWidth="2" />
-      ))}
+      {pts.map(([x, y], i) => {
+        const top = values[i] === best
+        const r = (top ? 4.5 : 3) + (hover === i ? 2 : 0)
+        return (
+          <g key={i} onPointerEnter={() => setHover(i)} onClick={() => setHover(i)}>
+            {top && !reduce && (
+              <motion.circle
+                cx={x}
+                cy={y}
+                fill="var(--t-success)"
+                initial={{ r: 4.5, opacity: 0 }}
+                animate={{ r: [4.5, 11], opacity: [0.35, 0] }}
+                transition={{ duration: 1.6, repeat: Infinity, delay: draw, ease: 'easeOut' }}
+              />
+            )}
+            <motion.circle
+              cx={x}
+              cy={y}
+              fill={top ? 'var(--t-success)' : 'var(--t-surface)'}
+              stroke="var(--t-accent)"
+              strokeWidth="2"
+              initial={reduce ? false : { r: 0 }}
+              animate={{ r }}
+              transition={hover === null ? { type: 'spring', stiffness: 500, damping: 18, delay: draw * ((i + 1) / pts.length) + i * step * 0.2 } : { duration: 0.12 }}
+            />
+            {/* Wider invisible target so a point is easy to hover or tap. */}
+            <circle cx={x} cy={y} r={12} fill="transparent" className="cursor-pointer" />
+          </g>
+        )
+      })}
+      {hp && (
+        // Outer group places the label (SVG attribute); the inner one animates (CSS transform).
+        <g className="pointer-events-none" transform={`translate(${Math.min(Math.max(hp[0] - tipW / 2, 0), w - tipW)} ${hp[1] > 30 ? hp[1] - 30 : hp[1] + 10})`}>
+          <g key={hover} className="anim-fade">
+            <rect width={tipW} height={20} rx={6} fill="var(--t-surface)" stroke="var(--t-line)" />
+            <text x={tipW / 2} y={14} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--t-fg)">
+              {label}
+            </text>
+          </g>
+        </g>
+      )}
     </svg>
   )
 }
+
+/** Rolling score shown with the precision of the final one, so 0.912 never flickers as 0.91234. */
+const score = (n: number, final: number) => (n === final ? String(final) : n.toFixed(Math.min(6, (String(final).split('.')[1] ?? '').length)))
 
 type LbRow = { rank: number; userId: string; score: number | null; createdAt: number; attempts: number }
 
@@ -440,9 +502,24 @@ function Leaderboard({ task }: { task: Task }) {
         </thead>
         <tbody>
           {[...q.data.items, ...(q.data.mine && !q.data.items.some((r) => r.userId === me.id) ? [q.data.mine] : [])].map((r, i) => (
-            <motion.tr key={r.userId} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.03 }} className={cx('border-b border-line last:border-0', r.userId === me.id && 'bg-accent-soft')}>
+            // layout: when ranks change, each row glides to its new place (transform only).
+            <motion.tr
+              key={r.userId}
+              layout="position"
+              initial={{ opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: Math.min(i, 15) * 0.03, layout: { type: 'spring', stiffness: 380, damping: 34 } }}
+              className={cx('border-b border-line transition-colors last:border-0 hover:bg-surface-2', r.userId === me.id && 'bg-accent-soft hover:bg-accent-soft')}
+            >
               <td className="px-4 py-2.5">
-                <span className={cx('inline-flex size-7 items-center justify-center rounded-full text-xs font-bold', r.rank === 1 ? 'bg-warning-soft text-warning' : r.rank <= 3 ? 'bg-surface-3 text-fg-2' : 'text-fg-4')}>{r.rank}</span>
+                <motion.span
+                  initial={r.rank <= 3 ? { scale: 0, rotate: -30 } : false}
+                  animate={{ scale: 1, rotate: 0 }}
+                  transition={{ type: 'spring', stiffness: 520, damping: 14, delay: 0.15 + Math.min(i, 15) * 0.03 }}
+                  className={cx('inline-flex size-7 items-center justify-center rounded-full text-xs font-bold', r.rank === 1 ? 'bg-warning-soft text-warning' : r.rank <= 3 ? 'bg-surface-3 text-fg-2' : 'text-fg-4')}
+                >
+                  {r.rank}
+                </motion.span>
               </td>
               <td className="px-2 py-2.5">
                 <span className="flex items-center gap-2">
@@ -451,7 +528,7 @@ function Leaderboard({ task }: { task: Task }) {
                   {r.userId === me.id && <Badge tone="accent">{t('tasks.lb.you')}</Badge>}
                 </span>
               </td>
-              <td className="px-2 py-2.5 text-right font-mono font-semibold">{r.score ?? '—'}</td>
+              <td className="px-2 py-2.5 text-right font-mono font-semibold">{r.score === null ? '—' : <CountUp value={r.score} format={(n) => score(n, r.score!)} delay={Math.min(i, 15) * 0.03} />}</td>
               <td className="hidden px-2 py-2.5 text-right text-fg-3 sm:table-cell">{r.attempts}</td>
               <td className="hidden px-4 py-2.5 text-right text-xs text-fg-4 sm:table-cell">{fmt.relative(r.createdAt)}</td>
             </motion.tr>
@@ -509,14 +586,14 @@ function Manage({ task }: { task: Task }) {
             <Card className="p-4">
               <div className="mb-3 text-[13px] font-medium text-fg-2">{t('tasks.manage.reasons')}</div>
               <ul className="flex flex-col gap-2">
-                {overview.data?.reasons.map((r) => (
+                {overview.data?.reasons.map((r, i) => (
                   <li key={r.message} className="text-xs">
                     <div className="mb-1 flex justify-between gap-2">
                       <span className="truncate text-fg-2">{msg(r.message)}</span>
-                      <span className="text-fg-4">{r.count}</span>
+                      <CountUp className="text-fg-4" value={r.count} format={(n) => String(Math.round(n))} delay={i * 0.06} />
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
-                      <motion.div className="h-full bg-danger" initial={{ width: 0 }} animate={{ width: `${(r.count / maxReason) * 100}%` }} />
+                      <Bar className="rounded-full bg-danger" value={r.count / maxReason} delay={i * 0.06} />
                     </div>
                   </li>
                 ))}

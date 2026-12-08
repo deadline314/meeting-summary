@@ -9,6 +9,7 @@ import { Button } from '../ui/button'
 import { EmptyState } from '../ui/misc'
 import { AdminPage } from '../features/admin/admin'
 import { ComponentGallery } from '../features/dev/gallery'
+import { OfflineFallback, isOfflineError } from './pwa'
 import { SignedInPage } from './session-expired'
 import { LoginPage } from '../features/auth/login'
 import { WelcomePage } from '../features/auth/welcome'
@@ -115,6 +116,8 @@ export function makeRouter(queryClient: QueryClient) {
     defaultPreload: 'intent',
     scrollRestoration: true,
     defaultNotFoundComponent: NotFound,
+    // Page errors (offline included) render inside the app shell, so navigation stays usable.
+    defaultErrorComponent: RouteError,
   })
 }
 
@@ -127,6 +130,11 @@ function RouteError({ error, reset }: { error: unknown; reset: () => void }) {
   const t = useT()
   const router = useRouter()
   if (error instanceof ApiError && error.status === 404) return <NotFound />
+  const retry = () => {
+    reset()
+    void router.invalidate()
+  }
+  if (isOfflineError(error)) return <OfflineFallback className="py-24" onRetry={retry} />
   return (
     <EmptyState
       className="py-24"
