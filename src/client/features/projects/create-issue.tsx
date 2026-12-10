@@ -9,7 +9,9 @@ import { useIsMobile } from '../../lib/hooks'
 import { useI18n, type MsgKey } from '../../lib/i18n'
 import { Button, IconButton } from '../../ui/button'
 import { cx } from '../../ui/cx'
+import { Spinner } from '../../ui/misc'
 import { toast, toastError } from '../../ui/toast'
+import { useImageInsert } from '../files/image-insert'
 import { IssueStatusIcon, PriorityIcon } from './icons'
 import { canWrite, invalidateIssues, useLabels, useProject, useProjects, type IssueRow, type Priority, type Status } from './model'
 import { useTemplates } from './templates'
@@ -90,6 +92,14 @@ function CreateIssueDialog({ init }: { init: NonNullable<Open> }) {
   const templates = useTemplates(projectKey || undefined)
   const [tplId, setTplId] = useState<string | null>(null)
   const undoDesc = useRef<string | null>(null)
+  // The issue has no id yet, so its images belong to the project (same readers).
+  const descArea = useRef<HTMLTextAreaElement>(null)
+  const projectId = writable.find((p) => p.key === projectKey)?.id
+  const images = useImageInsert({
+    target: projectId ? { parentType: 'project', parentId: projectId } : null,
+    textarea: descArea,
+    setValue: (fn) => setD((x) => ({ ...x, description: fn(x.description) })),
+  })
   const applyTemplate = (id: string | null) => {
     const tpl = templates.data?.items.find((x) => x.id === id)
     setTplId(id)
@@ -112,7 +122,7 @@ function CreateIssueDialog({ init }: { init: NonNullable<Open> }) {
     else close()
   }
   const submit = async () => {
-    if (!d.title.trim() || !projectKey) return
+    if (!d.title.trim() || !projectKey || images.pending) return
     // Don't make people wait on the server: the dialog closes (or clears, in continuous mode) right
     // away and the issue is sent in the background. A failure brings the draft back.
     const sent = { ...d, projectKey }
@@ -196,8 +206,11 @@ function CreateIssueDialog({ init }: { init: NonNullable<Open> }) {
               aria-label={t('issue.titlePh')}
               className="h-10 bg-transparent text-lg font-semibold placeholder:text-fg-4 focus:outline-none"
             />
-            <textarea
-              value={d.description}
+            <div className="relative flex min-h-32 flex-1 flex-col" onDragOver={images.bind.onDragOver} onDragLeave={images.bind.onDragLeave} onDrop={images.bind.onDrop}>
+              <textarea
+                ref={descArea}
+                value={d.description}
+                onPaste={images.bind.onPaste}
               onKeyDown={(e) => {
                 // Undo a template switch in one step.
                 if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && undoDesc.current !== null) {
@@ -215,6 +228,8 @@ function CreateIssueDialog({ init }: { init: NonNullable<Open> }) {
               aria-label={t('issue.descPh')}
               className="min-h-32 flex-1 resize-none bg-transparent py-2 text-sm leading-relaxed placeholder:text-fg-4 focus:outline-none md:max-h-[40vh]"
             />
+              {images.dropHint}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto px-5 pb-3 [scrollbar-width:none] max-md:flex-nowrap">
             <OptionPicker
@@ -296,8 +311,10 @@ function CreateIssueDialog({ init }: { init: NonNullable<Open> }) {
               <input type="checkbox" checked={more} onChange={(e) => setMore(e.target.checked)} className="size-4 accent-accent" />
               {t('create.continuous')}
             </label>
+            {images.button}
+            {images.pending > 0 && <Spinner className="size-4" />}
             <div className="flex-1" />
-            <Button variant="primary" disabled={!d.title.trim() || !projectKey} onClick={submit} title="Ctrl/⌘ + Enter">
+            <Button variant="primary" disabled={!d.title.trim() || !projectKey || images.pending > 0} onClick={submit} title="Ctrl/⌘ + Enter">
               {t('create.submit')}
             </Button>
           </div>

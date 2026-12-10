@@ -1,8 +1,8 @@
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, type SQL } from 'drizzle-orm'
 import type { ApiKeyGrant, Ctx, User } from '../context'
 import type { DB } from '../db'
 import { apiKeys, users } from '../db/schema'
-import { newId, randomToken, sha256 } from '../lib/crypto'
+import { base64url, newId, randomToken, safeEqual, sha256 } from '../lib/crypto'
 import { AppError, notFound } from '../lib/errors'
 import { activity } from './activity'
 import { visibleProjectIds } from './projects'
@@ -74,17 +74,52 @@ function allow(keyId: string) {
  */
 export async function authenticateKey(db: DB, secret: string, waitUntil: (p: Promise<unknown>) => void): Promise<{ user: User; grant: ApiKeyGrant } | null> {
   if (!secret.startsWith(KEY_PREFIX)) return null
-  const row = await db
-    .select({ key: apiKeys, user: users })
-    .from(apiKeys)
-    .innerJoin(users, eq(users.id, apiKeys.userId))
-    .where(eq(apiKeys.hash, await sha256(secret)))
-    .get()
-  if (!row || row.key.revokedAt || (row.key.expiresAt && row.key.expiresAt < Date.now()) || row.user.status !== 'active') return null
+  const row = await activeKey(db, eq(apiKeys.hash, await sha256(secret)))
+  if (!row) return null
   if (!allow(row.key.id)) throw new AppError('rate_limited', 429, 'Too many requests for this API key')
   // Touch last-used at most once a minute to save writes.
   if (!row.key.lastUsedAt || Date.now() - row.key.lastUsedAt > 60_000) {
     waitUntil(db.update(apiKeys).set({ lastUsedAt: Date.now() }).where(eq(apiKeys.id, row.key.id)).run().catch(() => undefined))
   }
-  return { user: row.user, grant: { scope: row.key.scope, projectIds: row.key.projectIds } }
+  return { user: row.user, grant: grantOf(row.key) }
+}
+
+const grantOf = (k: typeof apiKeys.$inferSelect): ApiKeyGrant => ({ id: k.id, scope: k.scope, projectIds: k.projectIds })
+
+async function activeKey(db: DB, where: SQL) {
+  const row = await db.select({ key: apiKeys, user: users }).from(apiKeys).innerJoin(users, eq(users.id, apiKeys.userId)).where(where).get()
+  if (!row || row.key.revokedAt || (row.key.expiresAt && row.key.expiresAt < Date.now()) || row.user.status !== 'active') return null
+  return row
+}
+
+/*
+ * Short-lived links that act with a key's rights without carrying the key (e.g. an upload URL
+ * handed to `curl`). Signed with the key's stored hash, which never leaves the server, so no
+ * extra secret is needed and revoking the key voids its links at once.
+ */
+const enc = new TextEncoder()
+const hmac = async (secret: string, data: string) =>
+  base64url(new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), enc.encode(data))))
+
+export async function signForKey(db: DB, grant: ApiKeyGrant, payload: Record<string, unknown>, ttlMs: number) {
+  const row = await db.select({ hash: apiKeys.hash }).from(apiKeys).where(eq(apiKeys.id, grant.id)).get()
+  if (!row) throw notFound()
+  const expiresAt = Date.now() + ttlMs
+  const body = base64url(enc.encode(JSON.stringify({ ...payload, k: grant.id, e: expiresAt })))
+  return { token: `${body}.${await hmac(row.hash, body)}`, expiresAt }
+}
+
+/** Checks a signed link; throws 404 when it is malformed, tampered with, expired, or its key is gone. */
+export async function openSigned<T>(db: DB, token: string): Promise<{ user: User; grant: ApiKeyGrant; payload: T }> {
+  const [body = '', sig = ''] = token.split('.')
+  let payload: T & { k: string; e: number }
+  try {
+    payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(body.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0))))
+  } catch {
+    throw notFound()
+  }
+  if (typeof payload?.k !== 'string' || !(payload.e > Date.now())) throw notFound()
+  const row = await activeKey(db, eq(apiKeys.id, payload.k))
+  if (!row || !safeEqual(sig, await hmac(row.key.hash, body))) throw notFound()
+  return { user: row.user, grant: grantOf(row.key), payload }
 }

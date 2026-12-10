@@ -6,7 +6,7 @@ import { AppError, unauthenticated } from './lib/errors'
 
 export type User = typeof users.$inferSelect
 export type Source = 'web' | 'mcp' | 'system'
-export type ApiKeyGrant = { scope: 'read' | 'write' | 'manage'; projectIds: string[] | null }
+export type ApiKeyGrant = { id: string; scope: 'read' | 'write' | 'manage'; projectIds: string[] | null }
 
 /** Everything a service needs: one shape for REST, MCP and system callers. */
 export type Ctx = {

@@ -15,8 +15,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui/menu'
 import { EmptyState, Spinner } from '../../ui/misc'
 import { Segmented } from '../../ui/tabs'
 import { toastError } from '../../ui/toast'
-import { annotateImage } from '../files/annotate'
-import { compressImage, fileUrl, uploadFile } from '../../lib/upload'
+import { useImageInsert, type ImageTarget } from '../files/image-insert'
 import { Html } from './preview'
 import { RefSuggestList, useRefSuggest } from './ref-suggest'
 
@@ -284,14 +283,15 @@ export function Composer({
   autoFocus?: boolean
   /** Limit @-suggestions to these people (e.g. the issue's project members). */
   userIds?: string[]
-  /** Where pasted images are stored; without it pasting images is plain text. */
-  upload?: { parentType: 'note' | 'issue'; parentId: string }
+  /** Where images (button, drag, paste) are stored; without it the box takes text only. */
+  upload?: ImageTarget
 }) {
   const { t } = useI18n()
   const [v, setV] = useState(initial)
   const [busy, setBusy] = useState(false)
-  const [uploading, setUploading] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const images = useImageInsert({ target: upload ?? null, textarea: ref, setValue: setV })
+  const uploading = images.pending
   const s = useRefSuggest(userIds)
   useEffect(() => {
     const el = ref.current
@@ -319,34 +319,16 @@ export function Composer({
     ref.current.setSelectionRange(caret.current, caret.current)
     caret.current = null
   })
-  const insertAtCaret = (text: string) => {
-    const el = ref.current
-    const at = el?.selectionStart ?? v.length
-    caret.current = at + text.length
-    setV((cur) => cur.slice(0, at) + text + cur.slice(el?.selectionEnd ?? at))
-  }
   const pick = (insert: string) => {
     const r = s.pick(v, ref.current!.selectionStart, insert)
     caret.current = r.caret
     setV(r.value)
   }
-  const pasteImages = async (files: File[]) => {
-    for (const raw of files) {
-      setUploading((n) => n + 1)
-      try {
-        const f = await uploadFile(await compressImage(await annotateImage(raw)), upload!)
-        insertAtCaret(`![${f.name}](${fileUrl(f.id)})\n`)
-      } catch (err) {
-        toastError(err)
-      } finally {
-        setUploading((n) => n - 1)
-      }
-    }
-  }
   return (
     <div className="flex flex-col gap-2">
-      <div className="relative">
+      <div className="relative" onDragOver={images.bind.onDragOver} onDragLeave={images.bind.onDragLeave} onDrop={images.bind.onDrop}>
         <RefSuggestList s={s} onPick={pick} />
+        {images.dropHint}
         <textarea
           ref={ref}
           autoFocus={autoFocus}
@@ -359,12 +341,7 @@ export function Composer({
           }}
           onClick={(e) => s.update(v, e.currentTarget.selectionStart)}
           onBlur={() => s.close()}
-          onPaste={(e) => {
-            const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
-            if (!upload || !imgs.length) return
-            e.preventDefault()
-            pasteImages(imgs)
-          }}
+          onPaste={images.bind.onPaste}
           onKeyDown={(e) => {
             if (s.open) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -395,7 +372,9 @@ export function Composer({
         />
       </div>
       <div className="flex items-center justify-end gap-2">
-        {uploading > 0 && <Spinner className="mr-auto size-4" />}
+        {images.button}
+        {uploading > 0 && <Spinner className="size-4" />}
+        <div className="flex-1" />
         {onCancel && (
           <Button size="sm" variant="ghost" onClick={onCancel}>
             {t('common.cancel')}

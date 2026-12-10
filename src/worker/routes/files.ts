@@ -4,10 +4,11 @@ import type { AppEnv } from '../context'
 import { body, ctxOf, parse } from '../context'
 import { badRequest } from '../lib/errors'
 import { deleteFile, getFile, linkDriveFile, listFiles, readFileText, reorderFiles, serveFile, uploadFile } from '../services/files'
+import { openUploadLink, uploadViaLink } from '../services/images'
 
 export const fileRoutes = new Hono<AppEnv>()
 
-const parentType = z.enum(['note', 'issue', 'task', 'task_asset', 'task_file', 'avatar'])
+const parentType = z.enum(['note', 'issue', 'project', 'task', 'task_asset', 'task_file', 'avatar'])
 
 fileRoutes.get('/files', async (c) => {
   const q = parse(z.object({ parentType, parentId: z.string() }), c.req.query())
@@ -29,6 +30,22 @@ fileRoutes.put('/files', async (c) => {
     throw err
   })
   return c.json({ file }, 201)
+})
+
+/** Upload link from the MCP `issue_image_upload` tool: the signed token is the credential. */
+fileRoutes.put('/files/upload/:token', async (c) => {
+  const body = c.req.raw.body
+  const size = Number(c.req.header('content-length'))
+  try {
+    if (!body || !Number.isFinite(size) || size <= 0) throw badRequest('Content-Length and a body are required')
+    const link = await openUploadLink(c.get('db'), c.req.param('token'))
+    c.set('user', link.user)
+    c.set('apiKey', link.grant)
+    return c.json(await uploadViaLink(ctxOf(c), link.payload, size, body), 201)
+  } catch (err) {
+    await body?.cancel().catch(() => undefined)
+    throw err
+  }
 })
 
 fileRoutes.put('/files/order', async (c) => {
@@ -65,4 +82,4 @@ fileRoutes.delete('/files/:id', async (c) => {
 })
 
 /** Mounted at /files/:id (not under /api) so Markdown image links stay short. */
-export const rawFileRoute = new Hono<AppEnv>().get('/:id', async (c) => serveFile(ctxOf(c), c.req.param('id'), c.req.query('download') === '1'))
+export const rawFileRoute = new Hono<AppEnv>().get('/:id', async (c) => serveFile(ctxOf(c), c.req.param('id'), c.req.query('download') === '1', c.req.header('if-none-match')))

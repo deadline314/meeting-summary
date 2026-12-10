@@ -933,3 +933,9 @@ parentChecks.issue = async (ctx, id, mode) => {
   const { role } = await access(ctx, { id: row.projectId })
   if (mode === 'write') need(role, 'member')
 }
+
+// Images for an issue that is still being written (no id yet) belong to its project, same rule.
+parentChecks.project = async (ctx, id, mode) => {
+  const { role } = await access(ctx, { id })
+  if (mode === 'write') need(role, 'member')
+}

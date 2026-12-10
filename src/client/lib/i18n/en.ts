@@ -348,6 +348,8 @@ export const en: Record<keyof typeof zh, string> = {
   'files.downloadAll': "Download all ({n}, ZIP)",
   'files.zipping': "Zipping {done}/{total}",
   'files.imageUploading': "Uploading image…",
+  'files.insertImage': "Insert image (or drag / paste one in)",
+  'files.dropImage': "Drop to insert",
   'links.empty': "No issues or tasks referenced",
   'links.hint': "Type # in the text to reference an issue or task",
   'links.mentionedIn': "Mentioned in meeting notes",

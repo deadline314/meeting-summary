@@ -347,6 +347,8 @@ export const zh = {
   'files.downloadAll': "全部下載（{n} 個，ZIP）",
   'files.zipping': "打包中 {done}/{total}",
   'files.imageUploading': "上傳圖片中…",
+  'files.insertImage': "插入圖片（也可拖曳或貼上）",
+  'files.dropImage': "放開以插入圖片",
   'links.empty': "沒有引用任何議題或任務",
   'links.hint': "在內文輸入 # 引用議題或任務",
   'links.mentionedIn': "被會議紀錄提及",

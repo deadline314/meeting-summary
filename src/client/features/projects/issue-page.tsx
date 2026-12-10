@@ -23,6 +23,7 @@ import { compressImage, fileUrl, uploadFile } from '../../lib/upload'
 import { confirm } from '../../ui/dialog'
 import { Composer } from '../notes/comments'
 import { annotateImage } from '../files/annotate'
+import { useImageInsert } from '../files/image-insert'
 import { DrivePickerButton } from '../files/drive'
 import { Html } from '../notes/preview'
 import { markEntityRead, useUnreadIssues } from '../../app/notifications'
@@ -294,6 +295,8 @@ function Description({ issue, editable, onSave, onToggled }: { issue: IssueRow; 
   const { t } = useI18n()
   const [editing, setEditing] = useState(false)
   const [v, setV] = useState(issue.description)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const images = useImageInsert({ target: { parentType: 'issue', parentId: issue.id }, textarea: area, setValue: setV })
   const html = useMemo(() => renderMarkdown(issue.description).replaceAll(' disabled=""', editable ? '' : ' disabled=""'), [issue.description, editable])
   const box = useRef<HTMLDivElement>(null)
   const onClick = async (e: React.MouseEvent) => {
@@ -316,12 +319,18 @@ function Description({ issue, editable, onSave, onToggled }: { issue: IssueRow; 
   if (editing)
     return (
       <div className="flex flex-col gap-2">
-        <Textarea autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder={t('issue.descPh')} className="min-h-40 font-mono text-[13px]" />
-        <div className="flex justify-end gap-2">
+        <div className="relative" onDragOver={images.bind.onDragOver} onDragLeave={images.bind.onDragLeave} onDrop={images.bind.onDrop}>
+          <Textarea ref={area} autoFocus value={v} onChange={(e) => setV(e.target.value)} onPaste={images.bind.onPaste} placeholder={t('issue.descPh')} className="min-h-40 font-mono text-[13px]" />
+          {images.dropHint}
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          {images.button}
+          {images.pending > 0 && <Spinner className="size-4" />}
+          <div className="flex-1" />
           <Button size="sm" variant="ghost" onClick={() => (setV(issue.description), setEditing(false))}>
             {t('common.cancel')}
           </Button>
-          <Button size="sm" variant="primary" onClick={() => (onSave(v), setEditing(false))}>
+          <Button size="sm" variant="primary" disabled={images.pending > 0} onClick={() => (onSave(v), setEditing(false))}>
             {t('common.save')}
           </Button>
         </div>

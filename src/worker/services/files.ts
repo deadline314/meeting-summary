@@ -157,21 +157,28 @@ export async function getFile(ctx: Ctx, id: string) {
 }
 
 /** Streams a stored object. Unsafe types are forced to download so they can't run as HTML on our origin. */
-export async function serveFile(ctx: Ctx, id: string, download: boolean) {
+/**
+ * Streams a stored object. Unsafe types are forced to download so they can't run as HTML on our origin.
+ * Stored files never change (a new upload gets a new id), so browsers keep them for a year and a
+ * revalidation is answered without touching storage: fewer requests and no repeat bandwidth.
+ */
+export async function serveFile(ctx: Ctx, id: string, download: boolean, ifNoneMatch?: string) {
   const f = await getFile(ctx, id)
   if (f.kind === 'drive') return Response.redirect(f.driveUrl!, 302)
+  const etag = `"${f.id}"`
+  const cache = { 'cache-control': 'private, max-age=31536000, immutable', etag }
+  if (ifNoneMatch?.split(',').some((t) => t.trim().replace(/^W\//, '') === etag)) return new Response(null, { status: 304, headers: cache })
   const obj = await ctx.env.FILES.get(f.r2Key)
   if (!obj) throw notFound()
   const inline = !download && SAFE_INLINE.test(f.mime)
   return new Response(obj.body, {
     headers: {
+      ...cache,
       'content-type': inline ? f.mime : 'application/octet-stream',
       'content-length': String(obj.size),
       'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
-      'cache-control': 'private, max-age=86400, immutable',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
-      etag: obj.httpEtag,
     },
   })
 }

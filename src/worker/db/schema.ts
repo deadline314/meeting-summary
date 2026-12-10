@@ -106,7 +106,7 @@ export const files = sqliteTable(
     kind: text('kind', { enum: ['image', 'file', 'drive'] }).notNull(),
     // task = grader and hidden test data (managers only); task_asset = images in the description;
     // task_file = attachments students download (sample code, data, PDFs).
-    parentType: text('parent_type', { enum: ['note', 'issue', 'task', 'task_asset', 'task_file', 'submission', 'avatar'] }).notNull(),
+    parentType: text('parent_type', { enum: ['note', 'issue', 'project', 'task', 'task_asset', 'task_file', 'submission', 'avatar'] }).notNull(),
     parentId: text('parent_id').notNull(),
     driveUrl: text('drive_url'),
     driveOwner: text('drive_owner'),

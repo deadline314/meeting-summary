@@ -11,6 +11,7 @@ import { createNote, getNote, listNotes, noteMarkdown } from '../services/notes'
 import { access, addMembers, createProject, listProjects, projectDto, setProjectState } from '../services/projects'
 import { directory } from '../services/users'
 import { getFile, listFiles, readFileText } from '../services/files'
+import { createUploadLink, IMAGE_TYPES, INLINE_MAX, LINK_TTL, uploadImageData } from '../services/images'
 import { issueTaskProgress, linkTask, unlinkTask } from '../services/issue-tasks'
 import {
   createTask,
@@ -88,7 +89,7 @@ const TOOLS: Tool[] = [
   tool('issue_get', 'Get an issue by its ref (e.g. CATS-12): description, relations, sub-issues.', z.object({ ref: z.string() }), async (ctx, a) => issueDetail(ctx, a.ref)),
   tool(
     'issue_create',
-    'Create an issue in a project.',
+    'Create an issue in a project. The description is Markdown; add images with issue_image_upload first (to: the project key).',
     z.object({
       key: z.string(),
       title: z.string().min(1).max(300),
@@ -137,9 +138,25 @@ const TOOLS: Tool[] = [
   ),
   tool(
     'issue_comment',
-    'Comment on an issue (Markdown). Mention people as @[user:<id>], reference issues as #[issue:KEY-N].',
+    'Comment on an issue (Markdown). Mention people as @[user:<id>], reference issues as #[issue:KEY-N], add images with issue_image_upload.',
     z.object({ ref: z.string(), body: z.string().min(1).max(20_000), operationId }),
     async (ctx, a) => idempotent(ctx, a.operationId, () => addIssueComment(ctx, a.ref, a.body)),
+  ),
+  tool(
+    'issue_image_upload',
+    `Store an image for an issue description or comment, then paste the returned \`markdown\` into issue_create / issue_update (description) or issue_comment (body). \`to\` is the issue ref (KEY-12), or the project key (KEY) for an issue you have not created yet. Pass \`data\` (base64, up to ${INLINE_MAX / 1024 / 1024} MB) to store it now; omit \`data\` to get an \`uploadUrl\` valid ${LINK_TTL / 60_000} minutes that takes the raw file with one PUT (e.g. curl -T) — better for local or large files, since the bytes skip your context.`,
+    z.object({
+      to: z.string().describe('Issue ref (KEY-12) or project key (KEY)'),
+      name: z.string().min(1).max(200).describe('File name, e.g. screenshot.png'),
+      mime: z.enum(IMAGE_TYPES),
+      data: z
+        .string()
+        .max(Math.ceil((INLINE_MAX * 4) / 3) + 100)
+        .optional()
+        .describe('Base64 image bytes; omit to get an upload link'),
+      alt: z.string().max(120).optional().describe('Alt text; defaults to the file name'),
+    }),
+    async (ctx, a) => (a.data ? uploadImageData(ctx, a.to, { ...a, data: a.data }) : createUploadLink(ctx, a.to, a)),
   ),
   tool(
     'issue_duplicate',
@@ -261,7 +278,7 @@ const TOOLS: Tool[] = [
   ),
 ]
 
-const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_duplicate', 'note_create', 'task_create', 'task_update', 'task_delete', 'task_restore'])
+const WRITE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close', 'issue_create', 'issue_update', 'issue_batch_update', 'issue_comment', 'issue_image_upload', 'issue_duplicate', 'note_create', 'task_create', 'task_update', 'task_delete', 'task_restore'])
 const MANAGE_TOOLS = new Set(['project_create', 'project_member_add', 'project_close'])
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> }

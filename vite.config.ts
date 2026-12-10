@@ -9,6 +9,9 @@ const DIAGRAM = /node_modules\/(mermaid|@mermaid-js|cytoscape[\w-]*|katex|dagre-
 export default defineConfig({
   // Ties the browser's saved query data to one build: a new deploy starts fresh.
   define: { 'import.meta.env.VITE_BUILD_ID': JSON.stringify(String(Date.now())) },
+  // The image codecs load their own .wasm next to them; pre-bundling would move the JS away from
+  // it (and, in dev, reload the page the first time an image is compressed).
+  optimizeDeps: { exclude: ['@jsquash/png', '@jsquash/webp'] },
   plugins: [
     react(),
     tailwindcss(),

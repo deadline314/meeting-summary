@@ -22,6 +22,12 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     }
   }
   if (node.tagName === 'INPUT') node.setAttribute('disabled', '')
+  // Images load only when scrolled near and decode off the main thread: long threads stay fast
+  // and images nobody scrolls to cost no request or bandwidth.
+  if (node.tagName === 'IMG') {
+    node.setAttribute('loading', 'lazy')
+    node.setAttribute('decoding', 'async')
+  }
 })
 
 /** Product name for a Drive URL (shown on cards and as the default link text). */
