@@ -20,7 +20,6 @@ export type TaskInput = {
   description?: string
   opensAt?: number | null
   dueAt?: number | null
-  projectId?: string | null
   submitKind?: 'file' | 'code'
   accept?: string
   maxBytes?: number
@@ -55,14 +54,12 @@ async function assignedTo(ctx: Pick<Ctx, 'db'>, t: Pick<Task, 'id' | 'audience'>
 }
 
 async function canSee(ctx: Ctx, t: Task) {
-  return seeable(ctx, t, isAdmin(ctx.user) ? [] : await visibleProjectIds(ctx)) && (await assignedTo(ctx, t, ctx.user))
+  return seeable(ctx, t) && (await assignedTo(ctx, t, ctx.user))
 }
 
 /** Same rule as `canSee` minus the audience, for many tasks at once: pair it with `inAudience` in the query. */
-export function seeable(ctx: Pick<Ctx, 'user'>, t: Pick<Task, 'status' | 'projectId'>, visibleProjects: string[]) {
-  if (isAdmin(ctx.user)) return true
-  if (t.status !== 'published') return false
-  return !t.projectId || visibleProjects.includes(t.projectId)
+export function seeable(ctx: Pick<Ctx, 'user'>, t: Pick<Task, 'status'>) {
+  return isAdmin(ctx.user) || t.status === 'published'
 }
 
 export async function getTask(ctx: Ctx, id: string) {
@@ -149,7 +146,7 @@ export async function createTask(ctx: Ctx, input: TaskInput) {
     status: 'draft',
     opensAt: input.opensAt ?? null,
     dueAt: input.dueAt ?? null,
-    projectId: input.projectId ?? null,
+    projectId: null, // retired: projects are assignees now (MS-71)
     audience: picked.length ? 'assigned' : 'all',
     submitKind: input.submitKind ?? 'file',
     accept: input.accept ?? '',
@@ -264,11 +261,9 @@ export async function listTasks(ctx: Ctx, o: TaskListQuery = {}) {
   const admin = isAdmin(ctx.user)
   const now = Date.now()
   const limit = o.limit ?? 30
-  const visible = admin ? [] : await visibleProjectIds(ctx)
   const where = and(
     isNull(tasks.deletedAt),
     admin && !o.publishedOnly ? sql`${tasks.status} != 'archived'` : eq(tasks.status, 'published'),
-    admin ? undefined : or(isNull(tasks.projectId), visible.length ? inArray(tasks.projectId, visible) : sql`0`),
     admin ? undefined : inAudience(ctx.user.id),
     o.phase === 'active' ? or(isNull(tasks.dueAt), gt(tasks.dueAt, now)) : o.phase === 'ended' ? lte(tasks.dueAt, now) : undefined,
     o.q ? sql`instr(lower(${tasks.title}), ${o.q.toLowerCase()}) > 0` : undefined,

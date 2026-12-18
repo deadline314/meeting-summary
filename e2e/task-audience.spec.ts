@@ -114,3 +114,34 @@ test('assigned tasks reach only the picked students; active and past-due tasks a
 
   for (const p of [a, b]) await p.ctx.close()
 })
+
+test('a task for a project shows the project in its settings and reaches only its members (MS-71)', async ({ page, browser }, info) => {
+  test.setTimeout(360_000)
+  const tag = info.project.name
+  const [aName, bName, tName] = CAST[tag] ?? ['A', 'B', 'T']
+  const a = await newUserPage(browser, info, `pj-a-${tag}`, aName)
+  const b = await newUserPage(browser, info, `pj-b-${tag}`, bName)
+  await becomeTeacher(page, `pj-t-${tag}`, tName)
+  const key = `P${Array.from({ length: 4 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('')}`
+  const project = (await (await page.request.post('/api/projects', { data: { key, name: `住房預測 ${tag}` } })).json()).project
+  await page.request.post(`/api/projects/${key}/members`, { data: { userId: a.user.id } })
+  const title = `專案作業 ${tag}`
+  const id = await published(page.request, { title, dueAt: Date.now() + 3 * 86400_000, audience: { mode: 'assigned', projectIds: [project.id] } })
+
+  // The teacher sees who it is for: the project, not a hidden setting.
+  await page.goto(`/tasks/${id}?tab=settings`)
+  await page.getByRole('tab', { name: '說明' }).last().click()
+  const field = page.getByTestId('audience-field')
+  await expect(field.getByRole('button', { name: '指定的人' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(field.getByText(`住房預測 ${tag}`)).toBeVisible()
+  await field.scrollIntoViewIfNeeded()
+  await shot(page, info, 'MS-71', 'settings')
+
+  // A (in the project) has it; B (not in it) does not, in the list or by link.
+  await a.page.goto('/tasks')
+  await expect(a.page.getByText(title)).toBeVisible()
+  await b.page.goto('/tasks')
+  await expect(b.page.getByRole('heading').first()).toBeVisible()
+  await expect(b.page.getByText(title)).toHaveCount(0)
+  expect((await b.page.request.get(`/api/tasks/${id}`)).status()).toBe(404)
+})

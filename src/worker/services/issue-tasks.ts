@@ -51,7 +51,7 @@ export async function unlinkTask(ctx: Ctx, ref: string, taskId: string) {
 /** Progress of the issue's owner on every linked task the caller can see. */
 export async function issueTaskProgress(ctx: Ctx, ref: string) {
   const { issue } = await getIssue(ctx, ref)
-  const [rows, first, visible] = await Promise.all([
+  const [rows, first] = await Promise.all([
     ctx.db
       .select({ task: tasks })
       .from(issueTasks)
@@ -62,10 +62,9 @@ export async function issueTaskProgress(ctx: Ctx, ref: string) {
       .orderBy(asc(issueTasks.createdAt))
       .all(),
     ctx.db.select({ userId: issueAssignees.userId }).from(issueAssignees).where(eq(issueAssignees.issueId, issue.id)).orderBy(asc(issueAssignees.position)).limit(1).get(),
-    isAdmin(ctx.user) ? Promise.resolve([]) : visibleProjectIds(ctx),
   ])
   const subjectId = first?.userId ?? issue.createdBy
-  const shown = rows.map((r) => r.task).filter((t) => seeable(ctx, t, visible))
+  const shown = rows.map((r) => r.task).filter((t) => seeable(ctx, t))
   if (!shown.length) return { subjectId, items: [] }
   const full = subjectId === ctx.user.id || isAdmin(ctx.user)
   const ids = shown.map((t) => t.id)

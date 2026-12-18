@@ -36,7 +36,6 @@ export const taskFields = {
   description: z.string().max(100_000).optional().describe('Markdown; ```mermaid fences render as diagrams'),
   opensAt: z.number().int().nullable().optional().describe('Unix ms when submissions open; null = right away'),
   dueAt: z.number().int().nullable().optional().describe('Unix ms deadline; null = no deadline'),
-  projectId: z.string().nullable().optional().describe('Project id (from project_get) to limit the task to its members; null = everyone'),
   submitKind: z.enum(['file', 'code']).optional().describe('Upload a file, or paste code'),
   accept: z.string().max(200).optional().describe('Allowed extensions, comma-separated, e.g. ".csv,.py"; empty = any'),
   maxBytes: z.number().int().min(1024).max(100 * MB).optional().describe('Largest submission in bytes'),

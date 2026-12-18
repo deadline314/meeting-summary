@@ -20,7 +20,7 @@ async function grade(id: string, result: Record<string, unknown>) {
 }
 
 /** A published task (with or without a public leaderboard), made by the teacher. */
-async function publishedTask(title: string, o: { leaderboard?: boolean; projectId?: string } = {}) {
+async function publishedTask(title: string, o: { leaderboard?: boolean; audience?: unknown } = {}) {
   const owner = await login('teacher@example.com')
   const { task } = (await owner.call<{ task: { id: string; version: number } }>('/api/tasks', { method: 'POST', body: { title, dailyLimit: 20, ...o } })).body
   const g = await upload(owner.cookie, `/api/files?parentType=task&parentId=${task.id}`, 'grade.py', 'print(1)')
@@ -108,13 +108,12 @@ describe('issues ↔ tasks (MS-62)', () => {
   })
 
   it('hides tasks the viewer cannot see, and private leaderboards', async () => {
-    // A task scoped to a project only A is in; B is in the issue's project but not the task's.
+    // A task assigned to A only; B is in the issue's project but not assigned.
     const a = await login(uniq('ha'))
+    const aId = (await a.call<{ user: { id: string } }>('/api/me')).body.user.id
     const b = await login(uniq('hb'))
     const bId = (await b.call<{ user: { id: string } }>('/api/me')).body.user.id
-    const secret = projectKey('HS')
-    const secretId = (await a.call<{ project: { id: string } }>('/api/projects', { method: 'POST', body: { key: secret, name: 'Secret' } })).body.project.id
-    const { id: hidden } = await publishedTask(`Hidden ${uniq('t')}`, { projectId: secretId })
+    const { id: hidden } = await publishedTask(`Hidden ${uniq('t')}`, { audience: { mode: 'assigned', userIds: [aId] } })
     const { id: noBoard } = await publishedTask(`NoBoard ${uniq('t')}`, { leaderboard: false })
     const s = await upload(a.cookie, `/api/tasks/${noBoard}/submissions`, 'a.py', '1')
     await grade(s.submission!.id, { status: 'passed', score: 0.5 })
