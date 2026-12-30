@@ -117,6 +117,37 @@ describe('meeting notes', () => {
     ca.ws.close()
   })
 
+  it('read-only viewers stay connected on a note with deleted text, but cannot delete any themselves', async () => {
+    const a = await login(uniq('da'))
+    const v = await login(uniq('dv'))
+    const { note } = (await a.call<NoteRes>('/api/notes', { method: 'POST', body: { title: 'RO deletions', startsAt: Date.now() } })).body
+    const ca = await connect(a.cookie, note.id)
+    ca.text.insert(0, 'keep-drop ')
+    ca.text.delete(4, 5)
+    await sleep(150)
+    // Opening the note: the viewer answers the server's sync request with the deletions it just received.
+    const cv = await connect(v.cookie, note.id)
+    expect(cv.text.toString()).toBe(ca.text.toString())
+    expect(cv.closed()).toBeNull()
+    // More deletions while it is open, then the periodic resync.
+    ca.text.delete(0, 2)
+    await sleep(100)
+    const e = encoding.createEncoder()
+    encoding.writeVarUint(e, 0)
+    syncProtocol.writeSyncStep1(e, cv.doc)
+    cv.ws.send(encoding.toUint8Array(e))
+    await sleep(150)
+    expect(cv.closed()).toBeNull()
+    expect(cv.text.toString()).toBe(ca.text.toString())
+    // A deletion of their own is still refused.
+    const before = ca.text.toString()
+    cv.text.delete(0, 3)
+    await sleep(200)
+    expect(cv.closed()).toBe(4003)
+    expect(ca.text.toString()).toBe(before)
+    ca.ws.close()
+  })
+
   it('a periodic resync fills in edits the server never received', async () => {
     const a = await login(uniq('ya'))
     const { note } = (await a.call<NoteRes>('/api/notes', { method: 'POST', body: { title: 'Resync', startsAt: Date.now() } })).body

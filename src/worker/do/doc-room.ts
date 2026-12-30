@@ -236,10 +236,10 @@ export class DocRoom extends DurableObject<Env> {
     const update = decoding.readVarUint8Array(decoder)
     let a = this.attachment(ws)
     if (!a.canEdit) {
-      // Read-only clients answer our sync request with an empty update; anything more means they
-      // think they may edit. Permission is decided when the socket opens and may be stale, so check
+      // Read-only clients answer our sync request with what we already have; anything more means
+      // they think they may edit. Permission is decided when the socket opens and may be stale, so check
       // again instead of dropping the edit silently (which left that person's screen out of sync).
-      if (isEmpty(update)) return
+      if (addsNothing(this.doc, update)) return
       if (!(await this.mayEdit(a.userId))) {
         ws.close(CLOSE_READ_ONLY, 'read-only')
         return
@@ -396,9 +396,18 @@ export class DocRoom extends DurableObject<Env> {
   }
 }
 
-function isEmpty(update: Uint8Array) {
+/**
+ * True when the document already holds everything in the update. Yjs sends its whole list of
+ * deletions with every sync answer, so "no new text" alone does not make an update empty.
+ */
+function addsNothing(doc: Y.Doc, update: Uint8Array) {
   const { structs, ds } = Y.decodeUpdate(update)
-  return structs.length === 0 && ds.clients.size === 0
+  if (structs.some((s) => Y.getState(doc.store, s.id.client) < s.id.clock + s.length)) return false
+  if (!ds.clients.size) return true
+  const known = Y.createDeleteSetFromStructStore(doc.store).clients
+  return [...ds.clients].every(([client, dels]) =>
+    dels.every((d) => known.get(client)?.some((k) => k.clock <= d.clock && d.clock + d.len <= k.clock + k.len)),
+  )
 }
 
 function syncMessage(write: (e: encoding.Encoder) => void) {
